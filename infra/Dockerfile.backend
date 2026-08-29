@@ -1,0 +1,25 @@
+# Backend image — FastAPI + OR-Tools + SimPy deps.
+FROM python:3.11-slim
+
+# System deps for psycopg2 / geoalchemy2 build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root user (container hardening — Master Plan §11)
+RUN useradd --create-home --uid 1000 appuser
+WORKDIR /app
+
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# App code + alembic + optimization/simulation packages
+COPY backend/ /app/
+COPY optimization/ /app/optimization/
+COPY simulation/ /app/simulation/
+COPY data/ /app/data/
+
+USER appuser
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

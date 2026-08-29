@@ -1,0 +1,3 @@
+# Alembic keeps generated migration versions here.
+# Generate the first one after the DB is up:
+#   cd backend && alembic revision --autogenerate -m "initial schema" && alembic upgrade head
