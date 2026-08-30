@@ -12,10 +12,12 @@ Each delegates to a PURE helper (`_affected_in_window`, `_evaluate_alternate`,
 `_recommend`) that operates on plain dicts, so both traffic branches are unit-
 tested without a database.
 
-Geometry note: the schema carries optional PostGIS section geometry, but the
-synthetic corridor has no block->route geographic link, so "affected" is scoped
-by TIME overlap across the shared corridor (an honest proxy for one small
-section). Where real geometry exists it would refine this; the recommendation
+Geometry note: "affected" is now scoped by LOCATION first — the block's section
+(block -> track -> section) is mapped to the routes that traverse it via the
+`route_sections` link, and only trains on those routes are then filtered by TIME
+overlap. When no route<->section link exists yet (e.g. a partial fixture), the
+engine degrades gracefully to the old time-only proxy across the shared corridor.
+The optional PostGIS section geometry can refine this further; the recommendation
 logic below is geometry-independent.
 """
 from datetime import datetime, timedelta
@@ -46,6 +48,20 @@ def _affected_in_window(schedules: List[Dict[str, Any]], window: Dict[str, Any])
     """schedules: [{schedule_id, train_id, route_id, corridor_type, departure, arrival}]"""
     ws, we = window.get("start"), window.get("end")
     return [s for s in schedules if _overlaps(s["departure"], s["arrival"], ws, we)]
+
+
+def _scope_to_section(schedules: List[Dict[str, Any]],
+                      route_ids: Optional[List[int]]) -> List[Dict[str, Any]]:
+    """Keep only schedules whose route traverses the block's section.
+
+    `route_ids` is the set of routes serving that section (via `route_sections`).
+    If it is None/empty — no geographic link is available for this section — we
+    return the schedules unchanged, i.e. fall back to the time-only proxy so the
+    engine still behaves on partial fixtures."""
+    if not route_ids:
+        return schedules
+    keep = set(route_ids)
+    return [s for s in schedules if s["route_id"] in keep]
 
 
 def _evaluate_alternate(
@@ -150,7 +166,7 @@ def _corridor_value(ct) -> str:
 
 def _load_traffic(db):
     """Build the plain-dict traffic tables used by the pure helpers."""
-    from app.models import AlternateRoute, Route, TrainSchedule  # lazy
+    from app.models import AlternateRoute, Route, RouteSection, TrainSchedule  # lazy
 
     corridor_by_route: Dict[int, str] = {
         r.route_id: _corridor_value(r.corridor_type) for r in db.query(Route).all()
@@ -168,22 +184,41 @@ def _load_traffic(db):
     for a in db.query(AlternateRoute).all():
         alternates.setdefault(a.route_id, []).append(a.alternate_route_id)
 
-    return corridor_by_route, schedules_by_route, all_schedules, alternates
+    # Geographic link: section_id -> routes traversing it (via route_sections).
+    routes_by_section: Dict[int, List[int]] = {}
+    for rs in db.query(RouteSection).all():
+        routes_by_section.setdefault(rs.section_id, []).append(rs.route_id)
+
+    return corridor_by_route, schedules_by_route, all_schedules, alternates, routes_by_section
+
+
+def _section_of_block(db, block_id: int) -> Optional[int]:
+    """Resolve a block to its railway section: block -> track -> section."""
+    from app.models import Block, Track  # lazy
+
+    block = db.get(Block, block_id)
+    if block is None:
+        return None
+    track = db.get(Track, block.track_id)
+    return track.section_id if track else None
 
 
 def get_affected_trains(db, block_id: int, window: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """Trains whose scheduled run overlaps the block's window (time-based proxy)."""
+    """Trains disrupted by maintenance on `block_id`: scoped to the routes that
+    traverse the block's section, then filtered by TIME overlap with its window."""
     from app.models import Block  # lazy
 
     if window is None:
         block = db.get(Block, block_id)
         window = {"start": block.start_time, "end": block.end_time} if block else {"start": None, "end": None}
-    _, _, all_schedules, _ = _load_traffic(db)
-    return _affected_in_window(all_schedules, window)
+    _, _, all_schedules, _, routes_by_section = _load_traffic(db)
+    section_id = _section_of_block(db, block_id)
+    scoped = _scope_to_section(all_schedules, routes_by_section.get(section_id))
+    return _affected_in_window(scoped, window)
 
 
 def evaluate_alternate_capacity(db, route_id: int, window: Dict[str, Any]) -> Dict[str, Any]:
-    corridor_by_route, schedules_by_route, _, alternates = _load_traffic(db)
+    corridor_by_route, schedules_by_route, _, alternates, _ = _load_traffic(db)
     return _evaluate_alternate(route_id, corridor_by_route.get(route_id, ""),
                                alternates, schedules_by_route, window)
 
@@ -196,7 +231,9 @@ def recommend_traffic_response(db, block_id: int, window: Optional[Dict[str, Any
     block = db.get(Block, block_id)
     if window is None:
         window = {"start": block.start_time, "end": block.end_time} if block else {"start": None, "end": None}
-    corridor_by_route, schedules_by_route, all_schedules, alternates = _load_traffic(db)
-    affected = _affected_in_window(all_schedules, window)
+    corridor_by_route, schedules_by_route, all_schedules, alternates, routes_by_section = _load_traffic(db)
+    section_id = _section_of_block(db, block_id)
+    scoped = _scope_to_section(all_schedules, routes_by_section.get(section_id))
+    affected = _affected_in_window(scoped, window)
     return _recommend(block_id, affected, alternates, schedules_by_route, window,
                       preferred_window, duration_min, corridor_by_route)

@@ -37,6 +37,7 @@ from app.models import (  # noqa: E402
     Resource,
     ResourceType,
     Route,
+    RouteSection,
     SignalAsset,
     SourceSystem,
     TractionAsset,
@@ -134,6 +135,17 @@ def seed_routes(db, sec1, sec2):
     db.flush()
     db.add(AlternateRoute(route_id=r1.route_id, alternate_route_id=r2.route_id))
     db.add(AlternateRoute(route_id=r2.route_id, alternate_route_id=r1.route_id))
+    db.flush()
+
+    # Geographic link (many-to-many): which sections each route traverses. This is
+    # what lets the traffic engine scope "affected trains" by LOCATION — a block is
+    # only disruptive to trains whose route actually passes through its section.
+    # r1/r2 run the double-line Section A; r3 runs the single-line Section B.
+    db.add_all([
+        RouteSection(route_id=r1.route_id, section_id=sec1.section_id, seq=1),
+        RouteSection(route_id=r2.route_id, section_id=sec1.section_id, seq=1),
+        RouteSection(route_id=r3.route_id, section_id=sec2.section_id, seq=1),
+    ])
     db.flush()
     return [r1, r2, r3]
 
