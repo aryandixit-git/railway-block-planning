@@ -37,6 +37,7 @@ def test_breakdown_contributions_sum_to_score():
         breakdown["safety_class"]["contribution"]
         + breakdown["urgency"]["contribution"]
         + breakdown["availability_impact"]["contribution"]
+        + breakdown["ml_correction"]["contribution"]   # additive learned nudge (Phase 3)
     )
     assert round(total, 2) == score
 

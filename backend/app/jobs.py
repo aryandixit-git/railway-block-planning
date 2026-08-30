@@ -38,6 +38,15 @@ def run_optimization_job(run_id: int, request: dict) -> dict:
 
         result = solve(request, db=db)             # {"plan_id":..., "metrics":{...}, ...}
 
+        # Link the persisted Plan back to this run so the approval workflow
+        # (recommendations.py: Plan.run_id == run_id) can find it.
+        plan_id = result.get("plan_id")
+        if plan_id is not None:
+            from app.models import Plan
+            plan = db.get(Plan, plan_id)
+            if plan is not None:
+                plan.run_id = run_id
+
         run.status = "done"
         run.solver_version = result.get("solver_version", "ortools-cpsat")
         run.metrics = result.get("metrics", {})
