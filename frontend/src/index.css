@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Design language — "Signalling console".
+  The subject is an Indian Railways block-planning control room: planners and
+  controllers coordinating Track/Signal/Traction maintenance windows. The visual
+  identity borrows from that world — the cool slate of a control room, enamel
+  teal signage, signal aspects (red/amber/green) used only to carry real status,
+  and monospaced readouts for the things an operator reads precisely: train
+  numbers, block IDs, hashes, timestamps. The signature element is the berth-board
+  occupancy timeline (see components/OccupancyTimeline).
+*/
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  border-color: theme("colors.line");
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: theme("colors.paper");
+  color: theme("colors.ink");
+  font-family: theme("fontFamily.sans");
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: theme("fontFamily.display");
+    letter-spacing: -0.01em;
+  }
+  /* Data readouts: block IDs, train numbers, hashes, timestamps. */
+  .tabular {
+    font-family: theme("fontFamily.mono");
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* Eyebrow label — encodes section context, sentence-cased, quiet. */
+  .eyebrow {
+    @apply text-[11px] font-mono font-medium uppercase tracking-[0.14em] text-steel/70;
+  }
+  .panel {
+    @apply rounded-2xl border border-line bg-panel shadow-panel;
+  }
+  .focusable {
+    @apply outline-none ring-rail/50 focus-visible:ring-2;
+  }
+  /* Loading shimmer for skeleton rows. */
+  .skeleton {
+    @apply relative overflow-hidden bg-line/50;
+  }
+  .skeleton::after {
+    content: "";
+    @apply absolute inset-0 -translate-x-full animate-shimmer;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.65),
+      transparent
+    );
+  }
+}
+
+/* Respect reduced-motion for everyone who's asked for it. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Leaflet: keep the map inside our rounded panels. */
+.leaflet-container {
+  background: #dfe7ee;
+  font-family: theme("fontFamily.sans");
+}

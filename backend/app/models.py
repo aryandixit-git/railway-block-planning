@@ -61,13 +61,17 @@ class UserRole(str, enum.Enum):
     auditor = "auditor"
 
 
-# ============================ 1. Network topology ============================
+import os
+from app.config import settings
+
+IS_SQLITE = "sqlite" in settings.DATABASE_URL.lower()
+
 class RailwaySection(Base):
     __tablename__ = "railway_sections"
     section_id = Column(Integer, primary_key=True)
     name = Column(String(120), nullable=False)
     # PostGIS LINESTRING in WGS84; nullable so a simplified schematic still loads.
-    geometry = Column(Geometry(geometry_type="LINESTRING", srid=4326), nullable=True)
+    geometry = Column(Text if IS_SQLITE else Geometry(geometry_type="LINESTRING", srid=4326), nullable=True)
 
     tracks = relationship("Track", back_populates="section", cascade="all, delete-orphan")
 
