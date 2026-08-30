@@ -200,6 +200,13 @@ def build_and_solve(
     solver.parameters.max_time_in_seconds = float(max_seconds)   # never hangs a demo
     solver.parameters.num_search_workers = workers
     solver.parameters.random_seed = 26027
+    if warm_start:
+        # The prior plan is only a PARTIAL hint after a new event arrives (the
+        # disturbance can make the old starts infeasible). Repair the hint to a
+        # feasible point before search, otherwise CP-SAT burns extra branches
+        # reconciling a stale hint mid-search and the incremental re-solve ends
+        # up doing MORE work than a cold rebuild on some OR-Tools platform builds.
+        solver.parameters.repair_hint = True
     t0 = time.perf_counter()
     status = solver.Solve(model)
     wall = time.perf_counter() - t0
