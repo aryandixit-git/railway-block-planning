@@ -170,6 +170,19 @@ class AlternateRoute(Base):
     alternate_route_id = Column(Integer, ForeignKey("routes.route_id"), nullable=False)
 
 
+class RouteSection(Base):
+    """Which sections a route traverses (many-to-many). This is the geographic
+    link the traffic engine uses to scope 'affected trains' by LOCATION — a train
+    is only disrupted by a maintenance block if its route actually passes through
+    that block's section — instead of the earlier time-overlap-only proxy.
+    `seq` optionally orders the sections along the route."""
+    __tablename__ = "route_sections"
+    id = Column(Integer, primary_key=True)
+    route_id = Column(Integer, ForeignKey("routes.route_id"), nullable=False)
+    section_id = Column(Integer, ForeignKey("railway_sections.section_id"), nullable=False)
+    seq = Column(Integer, nullable=True)
+
+
 # ============================ 11. Resources =================================
 class Resource(Base):
     __tablename__ = "resources"
