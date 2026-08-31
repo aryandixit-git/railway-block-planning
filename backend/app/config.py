@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     # Database — the app connects as the least-privilege app_user (DML only).
     DATABASE_URL: str = "postgresql+psycopg2://app_user:change_me_app_pw@localhost:5432/blockplanning"

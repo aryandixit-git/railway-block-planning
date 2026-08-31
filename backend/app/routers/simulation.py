@@ -31,7 +31,11 @@ def start_simulation(
     db.add(run)
     db.flush()
     db.commit()
-    simulation_queue.enqueue(run_simulation_job, run.run_id, body.plan_id)
+    try:
+        simulation_queue.enqueue(run_simulation_job, run.run_id, body.plan_id)
+    except Exception:
+        import threading
+        threading.Thread(target=run_simulation_job, args=(run.run_id, body.plan_id), daemon=True).start()
     return RunAccepted(run_id=run.run_id, status="queued")
 
 

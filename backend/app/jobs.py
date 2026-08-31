@@ -8,9 +8,15 @@ The actual algorithms live in:
   - simulation.corridor_sim  (Member 3)
 so this file stays stable while they iterate on internals.
 """
+import os
+import sys
 import hashlib
 import json
 from datetime import datetime, timezone
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from app.database import SessionLocal
 from app.models import OptimizationRun

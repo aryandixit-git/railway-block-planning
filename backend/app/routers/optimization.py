@@ -36,7 +36,11 @@ def start_optimization(
                entity=f"optimization_run:{run.run_id}", after=body.model_dump(mode="json"))
     db.commit()
 
-    optimization_queue.enqueue(run_optimization_job, run.run_id, body.model_dump(mode="json"))
+    try:
+        optimization_queue.enqueue(run_optimization_job, run.run_id, body.model_dump(mode="json"))
+    except Exception:
+        import threading
+        threading.Thread(target=run_optimization_job, args=(run.run_id, body.model_dump(mode="json")), daemon=True).start()
     return RunAccepted(run_id=run.run_id, status="queued")
 
 
