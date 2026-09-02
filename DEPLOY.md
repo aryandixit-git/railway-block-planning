@@ -1,122 +1,236 @@
-# Deploying SAMANVAY to Hugging Face Spaces (free)
+# Deploying SAMANVAY (Render + Upstash + Vercel)
 
-This repo ships as a **single Docker image** that runs the whole stack — the
-React frontend, the FastAPI API, the Redis-backed job worker, and an Nginx
-reverse proxy — on one public port. Hugging Face **Spaces** runs that image for
-free (CPU basic tier), gives you HTTPS out of the box, and needs no credit card.
+This guide deploys SAMANVAY across three free services:
+- **Render** → Backend API + background worker (Python/FastAPI)
+- **Upstash** → Redis queue (free tier: 10k commands/day)
+- **Vercel** → Frontend SPA (React)
 
-**What a visitor gets:** a public URL (e.g. `https://<user>-samanvay.hf.space`)
-serving the full app. Log in with the demo accounts below.
-
----
-
-## How it works (so nothing surprises you)
-
-- **Database:** SQLite, seeded on every boot. The only PostGIS-specific query in
-  the code is guarded by `if IS_SQLITE`, so no Postgres server is needed.
-- **Data resets on restart.** Spaces storage is ephemeral, so each cold start
-  re-runs the deterministic synthetic seeder (`random.seed(26027)`) — the demo
-  data is always the same. Anything created during a session is wiped when the
-  Space restarts or sleeps.
-- **Sleeps when idle.** Free Spaces pause after ~48h idle and cold-start on the
-  next visit (first load takes ~30–60s while the container boots and seeds).
-- **One port.** Nginx listens on `7860` (the value in the README frontmatter),
-  serves the built SPA, and proxies `/api/*` to the API — stripping the `/api`
-  prefix exactly like the Vite dev proxy did.
+All three are free with no credit card required (though Upstash will ask for one for verification but won't charge).
 
 ---
 
 ## Prerequisites
 
-1. A free Hugging Face account — sign up at https://huggingface.co/join
-2. A Hugging Face **access token** with **write** permission:
-   Settings → Access Tokens → *New token* → role **Write** → copy it.
-   (You'll paste this as the password when git pushes to the Space.)
+Three free accounts:
+1. **GitHub** (you already have this — your code is pushed)
+2. **Render** → https://render.com/signup
+3. **Upstash** → https://upstash.com/signup
+4. **Vercel** → https://vercel.com/signup
 
 ---
 
-## Deploy (git push — recommended)
+## Step 1: Set up Redis (Upstash)
 
-### 1. Create the Space
-Go to https://huggingface.co/new-space and set:
-- **Owner:** your username
-- **Space name:** `samanvay` (or anything)
-- **SDK:** **Docker** → **Blank** template
-- **Visibility:** **Public**
+### 1.1 Create database
+1. Go to https://upstash.com/signup and create an account
+2. Dashboard → **Create Database**
+3. Settings:
+   - **Name:** samanvay-redis
+   - **Type:** Regional
+   - **Region:** Pick one close to you (e.g., us-east-1)
+   - **Plan:** Free (10k commands/day)
+4. Click **Create**
 
-Click *Create Space*. It opens an almost-empty git repo.
-
-### 2. (Recommended) Set the JWT secret
-In the Space: **Settings → Variables and secrets → New secret**
-- **Name:** `JWT_SECRET_KEY`
-- **Value:** a long random string, e.g. generate one with:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-Without this the app still boots, but it signs login tokens with a known
-insecure default — fine for a throwaway demo, not for anything public you care
-about.
-
-### 3. Push this repo to the Space
-From the repo root (`C:\AKV\PS26027`), add the Space as a second remote and push.
-Replace `<user>` with your HF username:
-
-```bash
-git remote add space https://huggingface.co/spaces/<user>/samanvay
-```
-
-```bash
-git push --force space main
-```
-
-When prompted: **username** = your HF username, **password** = the write token
-from the prerequisites. (`--force` is safe here — the Space starts empty and
-this makes its first real commit.)
-
-### 4. Watch it build
-Open the Space page and click the **Logs / Building** tab. The first build takes
-~5–10 min (it installs Python deps and builds the frontend). When it flips to
-**Running**, click **App** — your public URL is live.
+### 1.2 Get connection URL
+1. Click on your new database
+2. Scroll to **REST API** section
+3. Copy the **UPSTASH_REDIS_REST_URL** — it looks like:
+   ```
+   redis://default:XXXXXX@us1-XXXXX.upstash.io:6379
+   ```
+4. **Save this** — you'll paste it into Render in Step 2
 
 ---
 
-## Demo logins
+## Step 2: Deploy Backend (Render)
+
+### 2.1 Create services from Blueprint
+1. Go to https://dashboard.render.com
+2. Click **New +** → **Blueprint**
+3. **Connect your GitHub repo** (search for `PS26027` or your repo name)
+4. Render detects `render.yaml` and shows:
+   - `samanvay-api` (Web Service)
+   - `samanvay-worker` (Background Worker)
+5. Click **Apply**
+
+Render will start building both services. This takes ~5-7 minutes.
+
+### 2.2 Add secrets (CRITICAL — do this before the build finishes)
+While the build runs:
+
+#### For `samanvay-api`:
+1. Dashboard → **samanvay-api** → **Environment**
+2. Click **Add Environment Variable** twice and add:
+
+   **Variable 1:**
+   - Key: `REDIS_URL`
+   - Value: *paste the Upstash URL from Step 1.2*
+
+   **Variable 2:**
+   - Key: `JWT_SECRET_KEY`
+   - Value: Generate a random secret. Run this locally:
+     ```bash
+     python -c "import secrets; print(secrets.token_urlsafe(48))"
+     ```
+     Copy the output and paste it here.
+
+3. Click **Save Changes**
+
+#### For `samanvay-worker`:
+1. Dashboard → **samanvay-worker** → **Environment**
+2. Add the **same two variables** (REDIS_URL and JWT_SECRET_KEY with identical values)
+3. Click **Save Changes**
+
+Both services will auto-restart with the new variables.
+
+### 2.3 Get your API URL
+1. Once `samanvay-api` shows **Live** (green dot):
+2. Click on it → copy the URL at the top (e.g., `https://samanvay-api.onrender.com`)
+3. **Test it:** Open `https://samanvay-api.onrender.com/health` in your browser
+   - Should return: `{"status":"ok","env":"production"}`
+4. **Save this URL** — you'll use it in Step 3
+
+---
+
+## Step 3: Deploy Frontend (Vercel)
+
+### 3.1 Import project
+1. Go to https://vercel.com/new
+2. Click **Import Git Repository**
+3. Connect your GitHub account and select your `PS26027` repo
+4. Vercel auto-detects it as a Vite app
+
+### 3.2 Configure build
+1. **Framework Preset:** Vite
+2. **Root Directory:** Leave as `.` (Vercel will use the `vercel.json` config)
+3. **Build Command:** (auto-filled from vercel.json)
+4. **Output Directory:** `frontend/dist`
+5. Click **Environment Variables** and add:
+   - Key: `VITE_API_BASE_URL`
+   - Value: Your Render API URL from Step 2.3 (e.g., `https://samanvay-api.onrender.com`)
+     **Important:** No trailing slash, no `/api` suffix
+6. Click **Deploy**
+
+Build takes ~2-3 minutes.
+
+### 3.3 Get your frontend URL
+Once deployed:
+- Vercel shows your URL: `https://samanvay.vercel.app` (or similar)
+- **Save this** — you need to update CORS in Step 4
+
+---
+
+## Step 4: Update CORS (Backend)
+
+Now that you have your Vercel URL, tell the backend to allow requests from it:
+
+### 4.1 Update render.yaml locally
+Open `render.yaml` and find the `CORS_ORIGINS` line (around line 29):
+
+```yaml
+- key: CORS_ORIGINS
+  value: https://samanvay.vercel.app,https://samanvay-git-main-akvanugrah.vercel.app,https://samanvay-akvanugrah.vercel.app
+```
+
+Replace with **your actual Vercel domains**:
+- Main domain: e.g., `https://samanvay-akvanugrah.vercel.app`
+- Preview domains: Vercel generates `*-git-<branch>-<user>.vercel.app` for each branch
+- List all variants separated by commas, no spaces
+
+### 4.2 Push and redeploy
+```bash
+git add render.yaml
+git commit -m "Update CORS origins for Vercel"
+git push origin main
+```
+
+Render auto-detects the change and redeploys `samanvay-api` (~2 min).
+
+---
+
+## Step 5: Test the deployment
+
+1. Open your Vercel URL: `https://samanvay-akvanugrah.vercel.app`
+2. You should see the login page
+3. Log in with:
+   - Username: `planner1`
+   - Password: `Demo@12345`
+4. Try running an optimization (Dashboard → Optimize)
+5. Check the worker is processing jobs:
+   - Render Dashboard → `samanvay-worker` → **Logs**
+   - You should see `[start] launching RQ worker...` and job processing logs
+
+---
+
+## Demo Accounts
 
 | Username | Password | Role | Notes |
 |---|---|---|---|
-| `planner1` | `Demo@12345` | Planner | best starting view |
+| `planner1` | `Demo@12345` | Planner | Best starting view |
 | `engineer1` | `Demo@12345` | Engineer | |
 | `controller1` | `Demo@12345` | Controller | |
-| `approver1` | `Demo@12345` | Approver | **MFA on** — TOTP secret `JBSWY3DPEHPK3PXP` |
-| `auditor1` | `Demo@12345` | Auditor | audit log + verify |
-
-For the MFA account, add the secret `JBSWY3DPEHPK3PXP` to any authenticator app
-(Google Authenticator, Authy, …) to get the 6-digit code.
+| `approver1` | `Demo@12345` | Approver | **MFA enabled** — TOTP secret `JBSWY3DPEHPK3PXP` |
+| `auditor1` | `Demo@12345` | Auditor | Audit log + verify |
 
 ---
 
-## Updating the deployed app
+## Important Notes
 
-Push again — Spaces rebuilds automatically on every push:
+### Cold starts (Render free tier)
+- The API **sleeps after 15 minutes of inactivity**
+- First request after sleep takes ~60-90 seconds to wake up
+- Subsequent requests are instant
+- **Workaround:** Use a free uptime monitor (e.g., UptimeRobot) to ping `/health` every 10 minutes
 
-```bash
-git push space main
-```
+### Data persistence
+- **Database resets on every Render restart** (SQLite in `/tmp` is ephemeral)
+- The synthetic seeder runs on boot, so demo data is always fresh
+- For real data persistence, you'd need to:
+  - Switch to a managed Postgres database, or
+  - Use Render's persistent disk (paid feature)
 
-(After the first `--force`, plain pushes work as the histories now share a base.)
+### Security
+- **Rotate demo credentials** before any real pilot:
+  - `Demo@12345` password
+  - TOTP secret `JBSWY3DPEHPK3PXP`
+  - Set a strong `JWT_SECRET_KEY`
+- The MFA QR setup sends the TOTP secret to `api.qrserver.com` (third-party)
+
+### Costs
+- **Render free tier:** 750 hours/month (enough for 1 service running 24/7, or 2 services at 50% uptime)
+- **Upstash free tier:** 10k Redis commands/day (plenty for demos)
+- **Vercel free tier:** 100 GB bandwidth/month
+- **Total: $0/month** for light demo use
+
+If you exceed limits:
+- Render: services pause until next month
+- Upstash: commands throttled
+- Vercel: builds pause (site stays up)
 
 ---
 
-## Security notes (before showing this to anyone who matters)
+## Troubleshooting
 
-These are **demo-only** values baked into the synthetic seeder — rotate them for
-any real pilot:
-- `Demo@12345` (all seeded users) and the TOTP secret `JBSWY3DPEHPK3PXP`.
-- The MFA QR-setup screen sends the provisioning URI (which contains the TOTP
-  secret) to the third-party image service `api.qrserver.com`.
-- Always set your own `JWT_SECRET_KEY` (step 2) for a public deployment.
+### "Network Error" or "Failed to fetch" in frontend
+- Check CORS: did you update `render.yaml` with your Vercel domain?
+- Check API is awake: open `https://your-api.onrender.com/health`
+- Check browser console for CORS errors
 
-The real `.env` is gitignored and never leaves your machine — only `.env.example`
-(placeholders) is in the repo.
+### Jobs stuck in "queued" state
+- Worker might be asleep or crashed
+- Render Dashboard → `samanvay-worker` → check **Logs** and **Events**
+- Restart worker: Dashboard → **Manual Deploy** → **Clear build cache & deploy**
+
+### "unable to open database file"
+- SQLite path is `/tmp/demo.db` (ephemeral but writable)
+- This is expected on Render free tier
+- DB is reseeded on every boot
+
+---
+
+## Next Steps
+
+Once deployed:
+1. Share your Vercel URL with your team/judges
+2. Monitor usage in each dashboard (Render/Upstash/Vercel)
+3. For production: switch to Postgres, add persistent disk, upgrade tiers

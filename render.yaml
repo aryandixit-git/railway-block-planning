@@ -1,0 +1,59 @@
+# Render Blueprint for SAMANVAY backend deployment.
+# Deploys two services: the FastAPI web server and the RQ background worker.
+# Both connect to an external Redis instance (Upstash free tier).
+#
+# To deploy:
+# 1. Sign up at https://render.com (free, no credit card)
+# 2. Dashboard → New → Blueprint
+# 3. Connect your GitHub repo
+# 4. Render auto-detects this file and provisions both services
+# 5. Add REDIS_URL and JWT_SECRET_KEY as environment variables (see DEPLOY.md)
+
+services:
+  # FastAPI web service — serves the API on /auth, /catalog, /optimization, etc.
+  - type: web
+    name: samanvay-api
+    runtime: python
+    region: oregon  # or any Render region
+    plan: free
+    branch: main
+    rootDir: backend
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:////tmp/demo.db
+      - key: APP_ENV
+        value: production
+      - key: SOLVER_MAX_SECONDS
+        value: 30
+      - key: CORS_ORIGINS
+        # REPLACE with your actual Vercel domain after deploying frontend
+        value: https://samanvay.vercel.app,https://samanvay-git-main-akvanugrah.vercel.app,https://samanvay-akvanugrah.vercel.app
+      # REDIS_URL and JWT_SECRET_KEY must be added via Render dashboard as secrets:
+      # - REDIS_URL: get from Upstash after creating your Redis database
+      # - JWT_SECRET_KEY: generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+    healthCheckPath: /health
+
+  # RQ background worker — processes optimization and simulation jobs
+  - type: worker
+    name: samanvay-worker
+    runtime: python
+    region: oregon
+    plan: free
+    branch: main
+    rootDir: backend
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python -m app.worker"
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:////tmp/demo.db
+      - key: APP_ENV
+        value: production
+      - key: SOLVER_MAX_SECONDS
+        value: 30
+      # Sync these from the web service so both use the same Redis:
+      - key: REDIS_URL
+        sync: false  # add manually in dashboard
+      - key: JWT_SECRET_KEY
+        sync: false
