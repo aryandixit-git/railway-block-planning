@@ -1,0 +1,46 @@
+# Build-context excludes — smaller context, faster and more reproducible builds.
+.git
+.gitignore
+.github
+.gitattributes
+.claude
+.freebuff
+.merge-backup
+Readme files/
+
+# Python caches / local virtualenvs (deps are reinstalled inside the image)
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.venv
+.venv-*
+venv
+
+# Frontend deps and prior builds are regenerated in the build stage
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Local databases / dumps — the image seeds its own ephemeral DB on boot
+*.db
+*.sqlite
+data/*.dump
+
+# Real env files must never enter the image (only .env.example is a template)
+.env
+*.env
+!.env.example
+
+# Editor / OS noise
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+*.log
+
+# Docs not needed at runtime
+DEPLOY.md
+WEBSITE_GUIDE.md
+DEMO_SCRIPT.md

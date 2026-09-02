@@ -1,3 +1,20 @@
+---
+title: SAMANVAY
+emoji: 🚆
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+<!--
+  The YAML block above is Hugging Face Spaces configuration and must stay at the
+  very top of this file (it renders as a small metadata table on GitHub, which
+  is harmless). It tells Spaces to build the repo-root Dockerfile and expose
+  port 7860. See DEPLOY.md for the full deploy walkthrough.
+-->
+
 # Unified Block Planning System — SIH26027
 
 AI-powered, cross-department railway block planning (Ministry of Railways · Software · Smart Automation).
