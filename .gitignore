@@ -43,3 +43,6 @@ Readme files/
 # ---- Local tooling / scratch (not part of the shared code base) ----
 .claude/
 .freebuff/
+
+# ---- Vercel build output ----
+.vercel
