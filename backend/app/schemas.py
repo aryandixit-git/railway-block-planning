@@ -25,6 +25,9 @@ class SectionOut(BaseModel):
     model_config = ORM
     section_id: int
     name: str
+    # GeoJSON LineString (from PostGIS ST_AsGeoJSON, or parsed from stored WKT on
+    # the SQLite path). None when the section has no geometry.
+    geometry: Optional[Dict[str, Any]] = None
 
 
 # ------------------------------- Blocks -------------------------------------
@@ -119,10 +122,26 @@ class UserOut(BaseModel):
 # The async job contract (Team-of-3 runbook Phase 6): POST returns a run_id,
 # GET polls. Members 2 & 3 fill in the solve/sim internals; the SHAPES here
 # are frozen so nobody builds against a guess.
+class EmergencyEvent(BaseModel):
+    """An unplanned disturbance injected for event-triggered re-optimization
+    (Master Plan §6). Modelled as an emergency possession: a forced, top-priority
+    task on the affected section that the solver must schedule and reshuffle the
+    plan around. All bounds enforced here before it reaches the solver."""
+    section_id: int = Field(gt=0)
+    asset_type: str = Field(default="Emergency possession", min_length=1, max_length=40)
+    estimated_duration: int = Field(default=120, gt=0, le=1440)   # minutes, <= 24h
+    crew: int = Field(default=1, ge=0, le=50)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
 class OptimizationRequest(BaseModel):
     horizon_type: HorizonType = HorizonType.weekly
     section_ids: Optional[List[int]] = None       # scope; None = whole network
     lock_first_hours: int = Field(default=48, ge=0, le=720)
+    # Event-triggered warm-start re-optimization (§6). Both optional — omitted =
+    # a normal cold solve, so existing callers are unaffected.
+    warm_start_from_run_id: Optional[int] = Field(default=None, gt=0)
+    event: Optional[EmergencyEvent] = None
 
 
 class RunAccepted(BaseModel):
@@ -149,3 +168,54 @@ class ApprovalDecision(BaseModel):
     note: Optional[str] = Field(default=None, max_length=1000)
     mfa_code: Optional[str] = Field(default=None, min_length=6, max_length=6)
     expected_output_hash: Optional[str] = None    # integrity check at approval time
+
+
+# ----------------------- Traffic & route response --------------------------
+# Enriched wrapper over optimization.traffic_engine.recommend_traffic_response:
+# the engine returns route-level reroutes and no geography, so the router adds
+# section_id/name, corridor_type, an ISO window, and expands each reroute to the
+# specific trains riding that route. Shapes match the frontend TrafficView.
+class TrafficReroute(BaseModel):
+    train_id: int
+    from_route_id: int
+    alternate_route_id: int
+
+
+class SuggestedWindow(BaseModel):
+    start: Optional[str] = None
+    end: Optional[str] = None
+    expected_conflicts: Optional[int] = None
+
+
+class TrafficDetails(BaseModel):
+    reroutes: Optional[List[TrafficReroute]] = None
+    suggested_window: Optional[SuggestedWindow] = None
+    reason: Optional[str] = None
+
+
+class TrafficWindow(BaseModel):
+    start: Optional[str] = None
+    end: Optional[str] = None
+
+
+class TrafficRecommendationOut(BaseModel):
+    block_id: int
+    section_id: Optional[int] = None
+    section_name: Optional[str] = None
+    corridor_type: str
+    recommendation_type: str
+    affected_train_ids: List[int]
+    window: TrafficWindow
+    details: TrafficDetails
+
+
+# ------------------------------- Audit log ----------------------------------
+class AuditEntryOut(BaseModel):
+    model_config = ORM
+    id: int
+    actor_id: str
+    action: str
+    entity: str
+    timestamp: datetime
+    entry_hash: Optional[str] = None
+    prev_hash: Optional[str] = None

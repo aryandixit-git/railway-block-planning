@@ -19,6 +19,11 @@ COPY backend/ /app/
 COPY optimization/ /app/optimization/
 COPY simulation/ /app/simulation/
 COPY data/ /app/data/
+# Repo-root pytest bootstrap: pins DATABASE_URL to in-memory SQLite before any
+# app.* import so the in-container suite is hermetic and order-independent
+# (models.IS_SQLITE=True -> PostGIS geometry swapped to Text). Imported only by
+# pytest, never by the uvicorn runtime, so the live API still uses Postgres.
+COPY conftest.py /app/conftest.py
 
 USER appuser
 EXPOSE 8000

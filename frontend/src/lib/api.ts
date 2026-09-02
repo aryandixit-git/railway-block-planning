@@ -13,7 +13,9 @@
 
 import type {
   ApprovalDecision,
+  AuditEntry,
   Block,
+  EmergencyEvent,
   MaintenanceCreate,
   MaintenanceTask,
   OptimizationResult,
@@ -21,6 +23,7 @@ import type {
   RouteInfo,
   RunAccepted,
   Section,
+  TrafficRecommendation,
   Train,
   User,
 } from "./types";
@@ -52,6 +55,22 @@ export function setToken(token: string | null) {
 }
 export function getToken(): string | null {
   return accessToken;
+}
+
+/*
+  Any request can come back 401 once the 15-minute access token ages out. Clearing
+  the token isn't enough on its own — AuthProvider holds `user` in React state, so
+  without a notification the shell keeps rendering and every panel just shows
+  "Not authenticated". Subscribers here let it drop back to the login screen.
+*/
+const unauthorizedHandlers = new Set<() => void>();
+
+/** Subscribe to 401s from any request. Returns an unsubscribe function. */
+export function onUnauthorized(handler: () => void): () => void {
+  unauthorizedHandlers.add(handler);
+  return () => {
+    unauthorizedHandlers.delete(handler);
+  };
 }
 
 /** Error carrying HTTP status + parsed FastAPI `detail`, for UI branching. */
@@ -100,8 +119,11 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   }
 
   if (res.status === 401) {
-    // Token expired/invalid — clear it so the app returns to the login screen.
+    // Token expired/invalid — clear it and tell the auth context, so the app
+    // returns to the login screen instead of leaving dead panels behind.
+    const wasAuthenticated = accessToken != null;
     setToken(null);
+    if (wasAuthenticated) unauthorizedHandlers.forEach((h) => h());
   }
 
   const text = await res.text();
@@ -138,6 +160,10 @@ export async function me(): Promise<User> {
   return request<User>("/auth/me");
 }
 
+export async function getMfaSetup(): Promise<{ uri: string; secret: string }> {
+  return request<{ uri: string; secret: string }>("/auth/mfa-setup");
+}
+
 export function logout() {
   setToken(null);
 }
@@ -166,6 +192,9 @@ export const startOptimization = (body: {
   horizon_type: "weekly" | "monthly";
   section_ids?: number[] | null;
   lock_first_hours?: number;
+  // Event-triggered warm-start re-optimization (§6). Omit both for a cold solve.
+  warm_start_from_run_id?: number;
+  event?: EmergencyEvent;
 }) => request<RunAccepted>("/optimization/run", { method: "POST", body });
 
 export const getOptimization = (runId: number) =>
@@ -187,9 +216,17 @@ export const approve = (runId: number, decision: ApprovalDecision) =>
     { method: "POST", body: decision }
   );
 
+// --- Traffic ---------------------------------------------------------------
+
+export const getTrafficRecommendations = () =>
+  request<TrafficRecommendation[]>("/traffic/recommendations");
+
 // --- Audit -----------------------------------------------------------------
 
 export const verifyAudit = () => request<{ intact: boolean }>("/audit/verify");
+
+export const getAuditLog = (limit = 100, offset = 0) =>
+  request<AuditEntry[]>(`/audit/log?limit=${limit}&offset=${offset}`);
 
 // --- Poll helper -----------------------------------------------------------
 

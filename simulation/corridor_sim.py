@@ -516,7 +516,7 @@ def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
     module stays importable without the backend on the path."""
     try:
         from app.models import (  # lazy — backend only present at runtime
-            MaintenanceTask, Plan, Route, RouteSection, Track, Train, TrainSchedule,
+            MaintenanceTask, OptimizationRun, Plan, Route, RouteSection, Track, Train, TrainSchedule,
         )
     except Exception:
         return None
@@ -557,6 +557,13 @@ def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
         q = db.query(MaintenanceTask).filter(
             MaintenanceTask.status.in_(["pending", "approved", "scheduled"])
         )
+        # Scope the backlog to the sections the plan was actually solved for, so
+        # the simulated "optimized" arm covers the same work the plan does.
+        if plan.run_id:
+            run = db.get(OptimizationRun, plan.run_id)
+            section_ids = (run.metrics or {}).get("section_ids") if run else None
+            if section_ids:
+                q = q.filter(MaintenanceTask.section_id.in_(section_ids))
         for m in q.all():
             sc = m.safety_constraints or {}
             crit = m.computed_criticality_score

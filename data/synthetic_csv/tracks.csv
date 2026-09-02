@@ -1,0 +1,4 @@
+track_id,section_id,line_number,status
+1,1,1,operational
+2,1,2,operational
+3,2,1,operational

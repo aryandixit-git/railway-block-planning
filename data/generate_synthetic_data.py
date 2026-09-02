@@ -91,9 +91,21 @@ def seed_users(db):
 
 
 def seed_network(db):
-    """2 sections: section 1 = double-line (has alternate), section 2 = single-line."""
-    sec1 = RailwaySection(name="Section A (double-line)")
-    sec2 = RailwaySection(name="Section B (single-line)")
+    """2 sections: section 1 = double-line (has alternate), section 2 = single-line.
+
+    Each section carries a real WGS84 LINESTRING so the PostGIS geometry column is
+    populated (not just present): Section A traces the Ghaziabad-Aligarh corridor,
+    Section B the Itarsi-Bhopal corridor. geoalchemy2 stores these via GeomFromEWKT
+    on PostGIS; on the SQLite compat path the column is Text and holds the raw WKT.
+    """
+    sec1 = RailwaySection(
+        name="Section A (double-line)",
+        geometry="SRID=4326;LINESTRING(77.42 28.67, 77.70 28.30, 78.08 27.88)",
+    )
+    sec2 = RailwaySection(
+        name="Section B (single-line)",
+        geometry="SRID=4326;LINESTRING(77.76 22.61, 77.58 22.94, 77.40 23.26)",
+    )
     db.add_all([sec1, sec2])
     db.flush()
 
@@ -250,6 +262,56 @@ def seed_maintenance(db, sections, blocks):
     return tasks
 
 
+def seed_reroute_demo(db, sec1, tracks, routes, trains):
+    """Deterministic double-line REROUTE scenario (Test Plan §2.42).
+
+    The random scatter in seed_trains tends to keep BOTH parallel lines busy, so
+    no seeded block ever finds a genuinely free alternate and every double-line
+    recommendation falls back to reschedule. Here we carve out one guaranteed
+    reroute: a Section A block in a window NO random train can occupy (randoms
+    depart hours 5-20; this is the day+1 00:00-03:00 slot), with a single train on
+    route r1 and its alternate r2 left provably train-free -> engine recommends
+    REROUTE r1 onto r2. Additive only: it does not touch the random scatter, so
+    the single-line (§9.4) and reschedule-fallback (§2.43) scenarios still hold.
+    """
+    r1 = routes[0]                      # double-line; its alternate is routes[1] (r2)
+    track_a = tracks[0]                 # a Section A (double-line) track
+    start = NOW + timedelta(days=1)     # day+1 00:00 — outside the hours 5-20 scatter
+    end = start + timedelta(hours=3)
+
+    blk = Block(track_id=track_a.track_id, start_time=start, end_time=end,
+                availability_status="available")
+    db.add(blk)
+    db.flush()
+    db.add(SignalAsset(block_id=blk.block_id, status="ok"))
+    db.add(TractionAsset(block_id=blk.block_id, status="ok"))
+
+    # One train on r1 overlaps the window -> r1 affected; r2 stays free -> reroute.
+    db.add(TrainSchedule(
+        train_id=trains[0].train_id, route_id=r1.route_id,
+        planned_departure=start + timedelta(minutes=30),
+        planned_arrival=start + timedelta(hours=2, minutes=30),
+    ))
+
+    # A maintenance task on the block so the traffic router treats it as a candidate.
+    task = MaintenanceTask(
+        source_system=SourceSystem.TMS, asset_type="track",
+        section_id=sec1.section_id, block_id=blk.block_id,
+        submitted_priority=3, estimated_duration=120, overdue_days=10,
+        required_resources={"crew": 1, "equipment": 0},
+        preferred_window={"start": start.isoformat(), "end": end.isoformat()},
+        dependencies=[], safety_constraints={"safety_flagged": False, "class": "medium"},
+        compatibility_group="track", status="pending",
+    )
+    score, breakdown = score_task(safety_constraints=task.safety_constraints,
+                                  overdue_days=10, trains_per_day=6)
+    task.computed_criticality_score = score
+    task.criticality_breakdown = breakdown
+    db.add(task)
+    db.flush()
+    return blk
+
+
 def main():
     db = SessionLocal()
     try:
@@ -257,13 +319,15 @@ def main():
         seed_users(db)
         sec1, sec2, tracks, blocks = seed_network(db)
         routes = seed_routes(db, sec1, sec2)
-        seed_trains(db, routes)
+        trains = seed_trains(db, routes)
         seed_compatibility_matrix(db)
         seed_resources(db)
         tasks = seed_maintenance(db, [sec1, sec2], blocks)
+        seed_reroute_demo(db, sec1, tracks, routes, trains)
         db.commit()
-        print(f"Seeded: 2 sections, {len(tracks)} tracks, {len(blocks)} blocks, "
-              f"{len(tasks)} maintenance tasks, 8 trains, 5 users.")
+        print(f"Seeded: 2 sections, {len(tracks)} tracks, {len(blocks) + 1} blocks, "
+              f"{len(tasks) + 1} maintenance tasks, 8 trains, 5 users "
+              f"(incl. 1 deterministic double-line reroute scenario).")
         print("Login (demo): planner1 / Demo@12345 | approver1 has MFA (secret JBSWY3DPEHPK3PXP)")
     except Exception:
         db.rollback()

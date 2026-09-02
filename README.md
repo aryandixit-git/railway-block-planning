@@ -28,14 +28,13 @@ Member 2 can plug in without renegotiating contracts.
 | Simulation tests (pure + `importorskip('simpy')` DES) | `backend/tests/test_member3.py` | 7A |
 | Demo runbook | `DEMO_SCRIPT.md` | 8 |
 
-The frontend wires three not-yet-exposed reads (traffic recommendations, audit *log
-list*, per-task plan schedule) to a clearly-labelled mock adapter that flips to live
-with a one-line change — see the "Endpoints still needed" section of
-`frontend/README.md`. Optimize / simulate / approve / verify are all live.
+The frontend is fully wired to the live backend endpoints for traffic recommendations,
+audit logs, plan schedules, optimization, simulation, approvals, and verification. No
+mock adapters remain.
 
 ## Ownership boundaries (frozen contracts — don't change the shapes)
 
-- **`optimization/scheduler.py` → `solve(request, db) -> {plan_id, metrics, solver_version}`** — Member 2 (OR-Tools). Currently a stub.
+- **`optimization/scheduler.py` → `solve(request, db) -> {plan_id, metrics, solver_version}`** — Member 2 (OR-Tools). **Implemented** (CP-SAT scheduler with all constraints and objectives).
 - **`simulation/corridor_sim.py` → `run_comparison(plan_id, db) -> {baseline, optimized}`** — Member 3 (SimPy). **Implemented** (discrete-event, with an analytic fallback when SimPy isn't installed).
 - **`backend/app/services/criticality_scoring.py`** — reference implementation of the Phase 3 formula so the backend is functional today; Member 2 extends it (XGBoost correction layer). Keep the `(score, breakdown)` return shape.
 

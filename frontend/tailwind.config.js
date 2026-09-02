@@ -1,44 +1,84 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        // Railway signalling console palette (see index.css for the story).
-        ink: "#0B1F33", // deep railway navy — primary text/headers
-        steel: "#33475B", // secondary text
-        paper: "#F5F7FA", // cool off-white surface (deliberately not cream)
-        panel: "#FFFFFF",
-        line: "#D9E1EA", // hairline borders
-        rail: {
-          DEFAULT: "#0E7C86", // teal brand accent (enamel/IR signage)
-          dark: "#0A5C63",
-          light: "#E4F2F3",
-        },
-        // Signal aspects — used SEMANTICALLY, never decoratively.
-        signal: {
-          red: "#C0362C", // danger / blocked / safety
-          amber: "#D8930B", // caution / overdue / attention
-          green: "#1E8E4E", // clear / scheduled / ok
-          blue: "#2563A6", // information / rerouted
-        },
+        "surface": "rgb(var(--color-surface) / <alpha-value>)",
+        "surface-dim": "rgb(var(--color-surface-dim) / <alpha-value>)",
+        "surface-bright": "rgb(var(--color-surface-bright) / <alpha-value>)",
+        "surface-container-lowest": "rgb(var(--color-surface-container-lowest) / <alpha-value>)",
+        "surface-container-low": "rgb(var(--color-surface-container-low) / <alpha-value>)",
+        "surface-container": "rgb(var(--color-surface-container) / <alpha-value>)",
+        "surface-container-high": "rgb(var(--color-surface-container-high) / <alpha-value>)",
+        "surface-container-highest": "rgb(var(--color-surface-container-highest) / <alpha-value>)",
+        "on-surface": "rgb(var(--color-on-surface) / <alpha-value>)",
+        "on-surface-variant": "rgb(var(--color-on-surface-variant) / <alpha-value>)",
+        "inverse-surface": "rgb(var(--color-inverse-surface) / <alpha-value>)",
+        "inverse-on-surface": "rgb(var(--color-inverse-on-surface) / <alpha-value>)",
+        "outline": "rgb(var(--color-outline) / <alpha-value>)",
+        "outline-variant": "rgb(var(--color-outline-variant) / <alpha-value>)",
+        "surface-tint": "rgb(var(--color-surface-tint) / <alpha-value>)",
+        "primary": "rgb(var(--color-primary) / <alpha-value>)",
+        "on-primary": "rgb(var(--color-on-primary) / <alpha-value>)",
+        "primary-container": "rgb(var(--color-primary-container) / <alpha-value>)",
+        "on-primary-container": "rgb(var(--color-on-primary-container) / <alpha-value>)",
+        "inverse-primary": "rgb(var(--color-inverse-primary) / <alpha-value>)",
+        "secondary": "rgb(var(--color-secondary) / <alpha-value>)",
+        "on-secondary": "rgb(var(--color-on-secondary) / <alpha-value>)",
+        "secondary-container": "rgb(var(--color-secondary-container) / <alpha-value>)",
+        "on-secondary-container": "rgb(var(--color-on-secondary-container) / <alpha-value>)",
+        "tertiary": "rgb(var(--color-tertiary) / <alpha-value>)",
+        "on-tertiary": "rgb(var(--color-on-tertiary) / <alpha-value>)",
+        "tertiary-container": "rgb(var(--color-tertiary-container) / <alpha-value>)",
+        "on-tertiary-container": "rgb(var(--color-on-tertiary-container) / <alpha-value>)",
+        "error": "rgb(var(--color-error) / <alpha-value>)",
+        "on-error": "rgb(var(--color-on-error) / <alpha-value>)",
+        "error-container": "rgb(var(--color-error-container) / <alpha-value>)",
+        "on-error-container": "rgb(var(--color-on-error-container) / <alpha-value>)",
+        "primary-fixed": "rgb(var(--color-primary-fixed) / <alpha-value>)",
+        "primary-fixed-dim": "rgb(var(--color-primary-fixed-dim) / <alpha-value>)",
+        "on-primary-fixed": "rgb(var(--color-on-primary-fixed) / <alpha-value>)",
+        "on-primary-fixed-variant": "rgb(var(--color-on-primary-fixed-variant) / <alpha-value>)",
+        "secondary-fixed": "rgb(var(--color-secondary-fixed) / <alpha-value>)",
+        "secondary-fixed-dim": "rgb(var(--color-secondary-fixed-dim) / <alpha-value>)",
+        "on-secondary-fixed": "rgb(var(--color-on-secondary-fixed) / <alpha-value>)",
+        "on-secondary-fixed-variant": "rgb(var(--color-on-secondary-fixed-variant) / <alpha-value>)",
+        "tertiary-fixed": "rgb(var(--color-tertiary-fixed) / <alpha-value>)",
+        "tertiary-fixed-dim": "rgb(var(--color-tertiary-fixed-dim) / <alpha-value>)",
+        "on-tertiary-fixed": "rgb(var(--color-on-tertiary-fixed) / <alpha-value>)",
+        "on-tertiary-fixed-variant": "rgb(var(--color-on-tertiary-fixed-variant) / <alpha-value>)",
+        "background": "rgb(var(--color-background) / <alpha-value>)",
+        "on-background": "rgb(var(--color-on-background) / <alpha-value>)",
+        "surface-variant": "rgb(var(--color-surface-variant) / <alpha-value>)",
+        "safety-critical": "rgb(var(--color-safety-critical) / <alpha-value>)",
+        "warning-impact": "rgb(var(--color-warning-impact) / <alpha-value>)",
+        "track-slate": "rgb(var(--color-track-slate) / <alpha-value>)",
+        "success-optimized": "rgb(var(--color-success-optimized) / <alpha-value>)",
+        "rail-active": "rgb(var(--color-rail-active) / <alpha-value>)",
       },
       fontFamily: {
-        display: ['"Space Grotesk"', "system-ui", "sans-serif"],
-        sans: ['"IBM Plex Sans"', "system-ui", "sans-serif"],
-        mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
+        display: ['"Inter"', "system-ui", "sans-serif"],
+        sans: ['"Inter"', "system-ui", "sans-serif"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
       },
-      borderRadius: { xl: "0.75rem", "2xl": "1rem" },
+      borderRadius: { xl: "1rem", "2xl": "1.5rem" },
       boxShadow: {
-        panel: "0 1px 2px rgba(11,31,51,0.04), 0 8px 24px -12px rgba(11,31,51,0.12)",
+        panel: "0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05)",
+        glow: "0 0 20px rgba(59, 130, 246, 0.2)",
       },
       keyframes: {
         shimmer: { "100%": { transform: "translateX(100%)" } },
-        "fade-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+        "fade-in": { from: { opacity: "0", transform: "translateY(10px)" }, to: { opacity: "1", transform: "translateY(0)" } },
+        "dialog-fade-in": { from: { opacity: "0", transform: "translate(-50%, -48%) scale(0.96)" }, to: { opacity: "1", transform: "translate(-50%, -50%) scale(1)" } },
+        pulseGlow: { "0%, 100%": { opacity: 1 }, "50%": { opacity: 0.5 } }
       },
       animation: {
         shimmer: "shimmer 1.4s infinite",
-        "fade-in": "fade-in 0.2s ease-out",
+        "fade-in": "fade-in 0.4s ease-out forwards",
+        "dialog-fade-in": "dialog-fade-in 0.2s ease-out forwards",
+        "pulse-glow": "pulseGlow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",
       },
     },
   },

@@ -22,9 +22,7 @@ only (a red pill always means "rejected/critical", never decoration).
 | `/optimization` | **Optimization** | Run the CP-SAT optimizer, then simulate the plan vs a first-come baseline; KPI cards + baseline-vs-optimized bar chart. | live opt · live sim · **mock** plan schedule |
 | `/approvals` | **Approvals & Audit** | Load a run, record an MFA-gated, hash-bound decision; verify the tamper-evident audit chain. | live decision + verify · **mock** log list |
 
-"mock" views are wired to a clearly-labelled adapter (`src/lib/mock.ts`) and swap to
-the real endpoint by flipping one flag once the backend exposes it — see
-[Endpoints still needed](#endpoints-still-needed-flagged-to-members-1--2).
+All views are fully wired to the live FastAPI backend. No mock adapters remain.
 
 ---
 
@@ -97,29 +95,6 @@ has `-dark`/`-light` variants; signal colours do not.
   weights the backend returned — the priority is never a black box.
 - **Tamper-evident audit.** "Verify" calls the live `GET /audit/verify` and reports
   whether the SHA-256 hash chain is intact.
-
----
-
-## Endpoints still needed (flagged to Members 1 & 2)
-
-These three views run on `src/lib/mock.ts` today. Each flips to live by removing the
-mock and pointing the existing `api.ts` call at the real route — no UI changes:
-
-1. **`GET /traffic/recommendations`** (Member 2). The traffic engine logic exists
-   (`optimization/traffic_engine.py`: `_recommend`, reroute/reschedule/proceed), but
-   no router exposes it. Suggested shape = `TrafficRecommendation[]` in `types.ts`.
-   Flip `USING_MOCK.traffic`.
-2. **`GET /audit/log?limit=&offset=`** (Member 1). `GET /audit/verify` is already
-   live; only the paginated *entry list* is missing. Suggested shape = `AuditEntry[]`.
-   Flip `USING_MOCK.auditLog`.
-3. **Plan schedule in the optimization result** (Members 1 & 2). `GET
-   /optimization/{run_id}` returns metrics but not the per-task scheduled windows the
-   berth-board draws. Fold a `plan_tasks: PlanTask[]` array (task_id, track_id,
-   start_min, end_min, source_system, bundle_id, forced) into that payload. Flip
-   `USING_MOCK.planDetail`.
-
-Until then the mock adapter returns realistic, clearly-labelled placeholder data so
-the full UI is demoable end-to-end.
 
 ---
 

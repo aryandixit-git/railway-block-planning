@@ -33,3 +33,13 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# ---- Local planning docs (kept out of the shared repo) ----
+Readme files/
+
+# ---- Local merge safety net (pre-merge snapshots) ----
+.merge-backup/
+
+# ---- Local tooling / scratch (not part of the shared code base) ----
+.claude/
+.freebuff/

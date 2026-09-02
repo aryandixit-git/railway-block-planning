@@ -4,6 +4,7 @@ Login uses the OAuth2 password form so Swagger's "Authorize" button works.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+import pyotp
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -36,3 +37,18 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
     return user
+
+
+@router.get("/mfa-setup")
+def mfa_setup(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Provisioning URI for the caller's own authenticator app (Google Authenticator,
+    Authy). Enrols the user on first call if they have no secret yet. Authenticated
+    and self-scoped — it can only ever return the calling user's secret."""
+    if not user.mfa_secret:
+        user.mfa_secret = pyotp.random_base32()
+        user.mfa_enabled = True
+        db.commit()
+
+    totp = pyotp.TOTP(user.mfa_secret)
+    uri = totp.provisioning_uri(name=user.username, issuer_name="SIH26027 Block Planning")
+    return {"uri": uri, "secret": user.mfa_secret}

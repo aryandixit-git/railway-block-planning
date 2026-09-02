@@ -1,0 +1,7 @@
+id,task_type_a,task_type_b,compatible,conditions
+1,track,signal,True,parallel: compatible if not on the same physical asset
+2,track,traction,True,sequential: only with confirmed traction de-energization
+3,signal,traction,True,parallel: generally compatible
+4,track,track,False,same discipline on same asset — do not co-schedule
+5,signal,signal,False,same discipline on same asset — do not co-schedule
+6,traction,traction,False,same discipline on same asset — do not co-schedule
