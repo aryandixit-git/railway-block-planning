@@ -1,0 +1,9 @@
+train_id,train_category,type,priority
+1,goods,freight,3
+2,passenger,express,5
+3,passenger,express,3
+4,goods,freight,4
+5,passenger,express,2
+6,passenger,express,3
+7,goods,freight,5
+8,passenger,express,1

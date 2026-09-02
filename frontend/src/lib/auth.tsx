@@ -54,6 +54,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Any request that comes back 401 means the 15-minute token aged out (or was
+  // revoked). api.request() clears the token and notifies here so the shell drops
+  // back to the login screen instead of rendering panels that all read
+  // "Not authenticated".
+  useEffect(() => api.onUnauthorized(() => {
+    setUser(null);
+    setStatus("unauthenticated");
+  }), []);
+
   const login = useCallback(async (username: string, password: string) => {
     const token = await api.login(username, password);
     const u = await api.me();

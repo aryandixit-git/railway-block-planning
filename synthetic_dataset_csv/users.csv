@@ -1,0 +1,6 @@
+id,username,hashed_password,role,department,mfa_secret,mfa_enabled,is_active
+1,engineer1,$2b$12$6kYE6T7J2pP7RFS4k.0KUOXrnob4fx8kUWm3uJZ83iTVPAqQ2guk6,engineer,Track,,False,True
+2,planner1,$2b$12$x.A/XaWnjZAaiR6b92DeHOYOSc4fPj9XJsiCv58mm60H46IXGJfmS,planner,Planning,,False,True
+3,controller1,$2b$12$S5dKtSVVnXJSo2MycL.4aOLvLdPxELwgtLESQxeoedfC2cSnntgzW,controller,Operations,,False,True
+4,approver1,$2b$12$GeHnXAefnfFcfWaopzm6vO.fXBa.ZKrtEsr2uB4PGhv/.wwpIg94q,approver,Operations,JBSWY3DPEHPK3PXP,True,True
+5,auditor1,$2b$12$j8kvPUWDv19QmuOESsNiMOA1l8zAkpzvO6FckH6gz.aYwvyF/oA8y,auditor,Compliance,,False,True

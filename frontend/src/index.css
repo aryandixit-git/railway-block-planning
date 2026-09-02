@@ -2,23 +2,125 @@
 @tailwind components;
 @tailwind utilities;
 
-/*
-  Design language — "Signalling console".
-  The subject is an Indian Railways block-planning control room: planners and
-  controllers coordinating Track/Signal/Traction maintenance windows. The visual
-  identity borrows from that world — the cool slate of a control room, enamel
-  teal signage, signal aspects (red/amber/green) used only to carry real status,
-  and monospaced readouts for the things an operator reads precisely: train
-  numbers, block IDs, hashes, timestamps. The signature element is the berth-board
-  occupancy timeline (see components/OccupancyTimeline).
-*/
+@layer base {
+  :root {
+    --color-surface: 248 250 252;
+    --color-surface-dim: 241 245 249;
+    --color-surface-bright: 255 255 255;
+    --color-surface-container-lowest: 255 255 255;
+    --color-surface-container-low: 248 250 252;
+    --color-surface-container: 241 245 249;
+    --color-surface-container-high: 226 232 240;
+    --color-surface-container-highest: 203 213 225;
+    --color-on-surface: 15 23 42;
+    --color-on-surface-variant: 51 65 85;
+    --color-inverse-surface: 15 23 42;
+    --color-inverse-on-surface: 241 245 249;
+    --color-outline: 148 163 184;
+    --color-outline-variant: 203 213 225;
+    --color-surface-tint: 37 99 235;
+    --color-primary: 0 83 219;
+    --color-on-primary: 255 255 255;
+    --color-primary-container: 219 225 255;
+    --color-on-primary-container: 0 23 75;
+    --color-inverse-primary: 180 197 255;
+    --color-secondary: 236 106 6;
+    --color-on-secondary: 255 255 255;
+    --color-secondary-container: 255 219 202;
+    --color-on-secondary-container: 52 17 0;
+    --color-tertiary: 73 84 111;
+    --color-on-tertiary: 255 255 255;
+    --color-tertiary-container: 218 226 253;
+    --color-on-tertiary-container: 19 27 46;
+    --color-error: 186 26 26;
+    --color-on-error: 255 255 255;
+    --color-error-container: 255 218 214;
+    --color-on-error-container: 65 0 2;
+    --color-primary-fixed: 219 225 255;
+    --color-primary-fixed-dim: 180 197 255;
+    --color-on-primary-fixed: 0 23 75;
+    --color-on-primary-fixed-variant: 0 62 168;
+    --color-secondary-fixed: 255 219 202;
+    --color-secondary-fixed-dim: 255 182 144;
+    --color-on-secondary-fixed: 52 17 0;
+    --color-on-secondary-fixed-variant: 120 50 0;
+    --color-tertiary-fixed: 218 226 253;
+    --color-tertiary-fixed-dim: 190 198 224;
+    --color-on-tertiary-fixed: 19 27 46;
+    --color-on-tertiary-fixed-variant: 63 70 92;
+    --color-background: 248 250 252;
+    --color-on-background: 15 23 42;
+    --color-surface-variant: 226 232 240;
+    --color-safety-critical: 220 38 38;
+    --color-warning-impact: 217 119 6;
+    --color-track-slate: 255 255 255;
+    --color-success-optimized: 5 150 105;
+    --color-rail-active: 100 116 139;
+  }
 
-:root {
-  color-scheme: light;
+  .dark {
+    --color-surface: 3 20 39;
+    --color-surface-dim: 3 20 39;
+    --color-surface-bright: 42 58 79;
+    --color-surface-container-lowest: 0 15 33;
+    --color-surface-container-low: 11 28 48;
+    --color-surface-container: 16 32 52;
+    --color-surface-container-high: 27 43 63;
+    --color-surface-container-highest: 38 54 74;
+    --color-on-surface: 211 228 254;
+    --color-on-surface-variant: 195 198 215;
+    --color-inverse-surface: 211 228 254;
+    --color-inverse-on-surface: 33 49 69;
+    --color-outline: 141 144 160;
+    --color-outline-variant: 67 70 85;
+    --color-surface-tint: 180 197 255;
+    --color-primary: 180 197 255;
+    --color-on-primary: 0 42 120;
+    --color-primary-container: 37 99 235;
+    --color-on-primary-container: 238 239 255;
+    --color-inverse-primary: 0 83 219;
+    --color-secondary: 255 182 144;
+    --color-on-secondary: 85 33 0;
+    --color-secondary-container: 236 106 6;
+    --color-on-secondary-container: 74 28 0;
+    --color-tertiary: 190 198 224;
+    --color-on-tertiary: 40 48 68;
+    --color-tertiary-container: 101 109 132;
+    --color-on-tertiary-container: 238 240 255;
+    --color-error: 255 180 171;
+    --color-on-error: 105 0 5;
+    --color-error-container: 147 0 10;
+    --color-on-error-container: 255 218 214;
+    --color-primary-fixed: 219 225 255;
+    --color-primary-fixed-dim: 180 197 255;
+    --color-on-primary-fixed: 0 23 75;
+    --color-on-primary-fixed-variant: 0 62 168;
+    --color-secondary-fixed: 255 219 202;
+    --color-secondary-fixed-dim: 255 182 144;
+    --color-on-secondary-fixed: 52 17 0;
+    --color-on-secondary-fixed-variant: 120 50 0;
+    --color-tertiary-fixed: 218 226 253;
+    --color-tertiary-fixed-dim: 190 198 224;
+    --color-on-tertiary-fixed: 19 27 46;
+    --color-on-tertiary-fixed-variant: 63 70 92;
+    --color-background: 3 20 39;
+    --color-on-background: 211 228 254;
+    --color-surface-variant: 38 54 74;
+    --color-safety-critical: 220 38 38;
+    --color-warning-impact: 250 204 21;
+    --color-track-slate: 30 41 59;
+    --color-success-optimized: 16 185 129;
+    --color-rail-active: 148 163 184;
+  }
+
 }
 
+
+
 * {
-  border-color: theme("colors.line");
+  border-color: theme("colors.outline-variant");
+  scrollbar-color: rgb(var(--color-outline-variant)) transparent;
+  scrollbar-width: thin;
 }
 
 html,
@@ -29,21 +131,33 @@ body,
 
 body {
   margin: 0;
-  background-color: theme("colors.paper");
-  color: theme("colors.ink");
+  background-color: theme("colors.surface");
+  color: theme("colors.on-surface");
   font-family: theme("fontFamily.sans");
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
+/* Legacy fallback for WebKit/Blink browsers */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--color-outline-variant));
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
 @layer base {
-  h1,
-  h2,
-  h3 {
+  h1, h2, h3 {
     font-family: theme("fontFamily.display");
     letter-spacing: -0.01em;
   }
-  /* Data readouts: block IDs, train numbers, hashes, timestamps. */
   .tabular {
     font-family: theme("fontFamily.mono");
     font-variant-numeric: tabular-nums;
@@ -51,19 +165,17 @@ body {
 }
 
 @layer components {
-  /* Eyebrow label — encodes section context, sentence-cased, quiet. */
   .eyebrow {
-    @apply text-[11px] font-mono font-medium uppercase tracking-[0.14em] text-steel/70;
+    @apply text-xs font-mono font-bold uppercase tracking-widest text-on-surface-variant opacity-90;
   }
   .panel {
-    @apply rounded-2xl border border-line bg-panel shadow-panel;
+    @apply rounded-2xl border border-outline-variant bg-surface-container shadow-panel animate-fade-in;
   }
   .focusable {
-    @apply outline-none ring-rail/50 focus-visible:ring-2;
+    @apply outline-none ring-primary/50 focus-visible:ring-2 transition-all duration-300;
   }
-  /* Loading shimmer for skeleton rows. */
   .skeleton {
-    @apply relative overflow-hidden bg-line/50;
+    @apply relative overflow-hidden bg-outline-variant/20 rounded-md;
   }
   .skeleton::after {
     content: "";
@@ -71,25 +183,21 @@ body {
     background: linear-gradient(
       90deg,
       transparent,
-      rgba(255, 255, 255, 0.65),
+      rgba(255, 255, 255, 0.05),
       transparent
     );
   }
 }
 
-/* Respect reduced-motion for everyone who's asked for it. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
 }
 
-/* Leaflet: keep the map inside our rounded panels. */
 .leaflet-container {
-  background: #dfe7ee;
+  background: #cbd5e1 !important; /* Slate 300 for maps */
   font-family: theme("fontFamily.sans");
 }

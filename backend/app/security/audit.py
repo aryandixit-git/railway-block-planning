@@ -6,7 +6,7 @@ the previous row (a hash chain), so any later edit/deletion breaks verification.
 """
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -37,7 +37,11 @@ def log_action(
     last = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
     prev_hash = last.entry_hash if last else None
 
-    ts = datetime.now(timezone.utc)
+    # Naive UTC on purpose: the timestamp column is timezone-naive, so a tz-aware
+    # value here would serialize with a +00:00 offset at write time but read back
+    # without it — making verify_chain recompute a different hash and always
+    # report the chain as tampered. Keep write and read byte-identical.
+    ts = datetime.utcnow()
     body = {
         "actor_id": actor_id,
         "action": action,

@@ -235,7 +235,11 @@ def build_and_solve(
         "status": solver.StatusName(status),
         "feasible": feasible,
         "objective": solver.ObjectiveValue() if feasible else None,
-        "schedule": sorted(schedule, key=lambda x: (x["start_min"], x["track_id"])),
+        # track_id is int for real block-tracks but a "free-N" string for tasks
+        # with no block, so coerce to str in the sort key — a mixed int/str tuple
+        # raises TypeError when two slots share a start_min (CP-SAT picks the
+        # solution nondeterministically, so it only bites on some runs).
+        "schedule": sorted(schedule, key=lambda x: (x["start_min"], str(x["track_id"]))),
         "present_task_ids": present_ids,
         "unscheduled_task_ids": unscheduled,
         "bundles_used": bundles_used,
@@ -289,8 +293,8 @@ def solve(request: dict, db=None) -> dict:
     from datetime import datetime, timedelta, timezone
 
     from app.config import settings
-    from app.models import (Block, HorizonType, MaintenanceTask, Plan, Resource,
-                            ResourceType, TrainSchedule)
+    from app.models import (Block, HorizonType, MaintenanceTask, OptimizationRun,
+                            Plan, Resource, ResourceType, Track, TrainSchedule)
     from app.services.criticality_scoring import score_task
 
     from optimization.bundling import detect_bundles
@@ -301,6 +305,8 @@ def solve(request: dict, db=None) -> dict:
     horizon_min = horizon_days * 24 * 60
     section_ids = request.get("section_ids")
     lock_first_hours = int(request.get("lock_first_hours", 48))
+    event = request.get("event")                       # optional emergency possession (§6)
+    warm_from = request.get("warm_start_from_run_id")  # optional prior run to warm-start from
 
     if db is None:      # allows a dry-run without persistence
         return {"plan_id": None, "solver_version": "ortools-cpsat", "metrics": {"feasible": False}}
@@ -352,21 +358,87 @@ def solve(request: dict, db=None) -> dict:
     crew_cap = db.query(Resource).filter(Resource.type == ResourceType.crew).count() or 1
     equip_cap = db.query(Resource).filter(Resource.type == ResourceType.equipment).count() or 1
 
+    # --- Event-triggered re-optimization (§6) --------------------------------
+    # Optionally inject an emergency possession, then warm-start from a prior
+    # plan so the solver only repairs what the event disturbed (build_and_solve's
+    # warm_start, mirrored by resolve_incremental). Both are opt-in; with neither
+    # set this stays a normal cold solve, so existing callers are unaffected.
+    EMERGENCY_TASK_ID = -1
+    emergency_meta = None
+    if event:
+        ev_section = int(event["section_id"])
+        ev_duration = min(int(event.get("estimated_duration", 120)), horizon_min)
+        ev_crew = int(event.get("crew", 1))
+        # Land the emergency on a REAL numeric track of the affected section so it
+        # contends with that section's planned work (and renders on the board —
+        # the frontend drops rows whose track_id isn't numeric). Prefer the track
+        # already carrying the most tasks (max contention); else the first track.
+        sec_tracks = [tr.track_id for tr in db.query(Track).filter(Track.section_id == ev_section).all()]
+        track_use: Dict[Any, int] = {}
+        for t in tasks:
+            if t["track_id"] in sec_tracks:
+                track_use[t["track_id"]] = track_use.get(t["track_id"], 0) + 1
+        if track_use:
+            ev_track = max(track_use, key=track_use.get)
+        elif sec_tracks:
+            ev_track = sec_tracks[0]
+        else:
+            # Section has no tracks — fall back to any numeric track so the slot
+            # still renders; the full-crew demand still forces global contention.
+            numeric_tracks = [t["track_id"] for t in tasks if isinstance(t["track_id"], int)]
+            ev_track = numeric_tracks[0] if numeric_tracks else 0
+        top_score = max((t["score"] for t in tasks), default=100.0)
+        tasks.append({
+            "task_id": EMERGENCY_TASK_ID, "track_id": ev_track, "duration": ev_duration,
+            "forced": True, "score": float(top_score) + 1.0,
+            # Demand the whole crew pool for its window -> other crew work can't
+            # overlap it, guaranteeing a visible reshuffle around the emergency.
+            "crew": max(ev_crew, crew_cap), "equipment": 0,
+        })
+        emergency_meta = {
+            "section_id": ev_section,
+            "asset_type": event.get("asset_type") or "Emergency possession",
+            "estimated_duration": ev_duration, "crew": ev_crew, "note": event.get("note"),
+        }
+
+    warm_start = None
+    if warm_from:
+        prev = db.get(OptimizationRun, int(warm_from))
+        prev_sched = (prev.metrics or {}).get("schedule", []) if prev else []
+        warm_start = {row["task_id"]: row["start_min"]
+                      for row in prev_sched
+                      if isinstance(row.get("task_id"), int) and isinstance(row.get("start_min"), int)}
+
     problem = {
         "horizon_minutes": horizon_min, "crew_capacity": crew_cap, "equipment_capacity": equip_cap,
         "peak_start_min": peak_start, "peak_end_min": peak_end, "peak_trains": peak_trains,
         "tasks": tasks, "bundles": bundles,
     }
-    result = build_and_solve(problem, max_seconds=int(getattr(settings, "SOLVER_MAX_SECONDS", 30)))
+    result = build_and_solve(problem, max_seconds=int(getattr(settings, "SOLVER_MAX_SECONDS", 30)),
+                             warm_start=warm_start)
 
-    # Turn solver minutes back into wall-clock ISO for the dashboard / sim.
-    block_of = {t.task_id: t.block_id for t in task_rows}
+    # Turn solver minutes back into wall-clock ISO for the dashboard / sim, and
+    # enrich each row with the display metadata the berth-board needs (asset
+    # type / source system / forced). This lets GET /optimization/{run_id}
+    # surface the full plan-task detail straight from run.metrics["schedule"] —
+    # no separate plan-detail endpoint or mock adapter required.
+    task_meta = {t.task_id: t for t in task_rows}
+    forced_ids = {t["task_id"] for t in tasks if t["forced"]}
     for row in result["schedule"]:
-        row["block_id"] = block_of.get(row["task_id"])
+        is_emergency = row["task_id"] == EMERGENCY_TASK_ID
+        meta = task_meta.get(row["task_id"])
+        row["block_id"] = meta.block_id if meta else None
+        row["asset_type"] = (
+            emergency_meta["asset_type"] if is_emergency and emergency_meta
+            else (meta.asset_type if meta else None)
+        )
+        row["source_system"] = (
+            meta.source_system.value if meta and meta.source_system is not None else None
+        )
+        row["forced"] = row["task_id"] in forced_ids
+        row["emergency"] = is_emergency
         row["start_iso"] = (origin + timedelta(minutes=row["start_min"])).isoformat()
         row["end_iso"] = (origin + timedelta(minutes=row["end_min"])).isoformat()
-
-    forced_ids = {t["task_id"] for t in tasks if t["forced"]}
     metrics = {
         "status": result["status"], "feasible": result["feasible"],
         "horizon_type": horizon, "horizon_days": horizon_days,
@@ -374,9 +446,21 @@ def solve(request: dict, db=None) -> dict:
         "bundles_detected": len(bundles), "bundles_used": len(result["bundles_used"]),
         "safety_all_scheduled": forced_ids.issubset(set(result["present_task_ids"])),
         "unscheduled_task_ids": result["unscheduled_task_ids"],
+        # The section filter this run was solved under (None = whole network).
+        # simulation/corridor_sim.py replays it so the sim scopes to the same
+        # sections the plan actually covers.
+        "section_ids": section_ids,
         "peak_window": {"start_min": peak_start, "end_min": peak_end, "trains": peak_trains,
                         "start_iso": (origin + timedelta(minutes=peak_start)).isoformat() if peak_trains else None},
         "objective": result["objective"], "solve_time_sec": result["solve_time_sec"],
+        # Warm-start / event-trigger telemetry (§6) — the "repaired fast" proof.
+        "warm_started": bool(warm_start),
+        "warm_start_from_run_id": int(warm_from) if warm_from else None,
+        "event": emergency_meta,
+        "emergency_task_id": EMERGENCY_TASK_ID if emergency_meta else None,
+        "num_branches": result.get("num_branches"),
+        "num_conflicts": result.get("num_conflicts"),
+        "wall_time_sec": result.get("wall_time_sec"),
         "origin_iso": origin.isoformat(), "schedule": result["schedule"],
     }
 
@@ -388,6 +472,11 @@ def solve(request: dict, db=None) -> dict:
     )
     db.add(plan)
     db.flush()
+    # Surface the persisted plan_id inside metrics too: it is served verbatim by
+    # GET /optimization/{run_id}, and the frontend uses metrics.plan_id to target
+    # POST /simulation/run. Without it the UI falls back to run_id, which drifts
+    # from plan_id (simulation runs advance run_id but create no Plan) -> 404.
+    metrics["plan_id"] = plan.plan_id
     return {
         "plan_id": plan.plan_id,
         "solver_version": f"ortools-cpsat-{_ortools_version()}",

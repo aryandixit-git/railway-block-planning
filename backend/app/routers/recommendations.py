@@ -45,7 +45,11 @@ def decide(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="MFA must be enabled to approve plans.")
         if not verify_totp(user.mfa_secret, decision.mfa_code):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+            # 403, not 401: the bearer token is valid and the caller is
+            # authenticated — it's the step-up factor for this action that failed.
+            # 401 would also read as "session expired" to the client, which clears
+            # the token and bounces an approver to the login screen over a typo.
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="Invalid or missing MFA code.")
 
     before = {"run_status": run.status}

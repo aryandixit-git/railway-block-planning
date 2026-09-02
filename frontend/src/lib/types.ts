@@ -19,9 +19,15 @@ export interface User {
   mfa_enabled: boolean;
 }
 
+export interface GeoLineString {
+  type: "LineString";
+  coordinates: [number, number][]; // [lon, lat] pairs (GeoJSON order)
+}
+
 export interface Section {
   section_id: number;
   name: string;
+  geometry?: GeoLineString | null;
 }
 
 export interface Block {
@@ -145,9 +151,11 @@ export interface ApprovalDecision {
   expected_output_hash?: string | null;
 }
 
-// --- Frontend-only shapes for endpoints not yet exposed by the backend ------
-// (Member 2's traffic engine + Member 1's audit log listing.) These are the
-// proposed contracts; see lib/mock.ts. Swap to real fetches when they land.
+// --- Traffic response, audit log, and optimized plan detail -----------------
+// All three are now served live: GET /traffic/recommendations (Member 2's
+// traffic engine), GET /audit/log (the hash-chained audit listing), and the
+// per-task plan detail, which rides along inside GET /optimization/{run_id}'s
+// metrics.schedule. No mock adapters remain.
 
 export type TrafficResponseType = "reroute" | "reschedule" | "proceed";
 
@@ -176,7 +184,7 @@ export interface AuditEntry {
   prev_hash: string | null;
 }
 
-/** A single scheduled slot in an optimized plan (proposed plan-detail shape). */
+/** A single scheduled slot in an optimized plan (from metrics.schedule). */
 export interface PlanTask {
   task_id: number;
   track_id: number;
@@ -187,4 +195,15 @@ export interface PlanTask {
   in_bundle?: boolean;
   bundle_id?: number | null;
   forced?: boolean;
+  /** The injected emergency possession (sentinel task_id -1) for a what-if run. */
+  emergency?: boolean;
+}
+
+/** An unplanned disturbance for event-triggered re-optimization (Master Plan §6). */
+export interface EmergencyEvent {
+  section_id: number;
+  asset_type?: string;
+  estimated_duration?: number;
+  crew?: number;
+  note?: string;
 }
