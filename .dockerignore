@@ -1,8 +1,8 @@
-# Build-context excludes — smaller context, faster and more reproducible builds.
+# Build-context excludes for infra/Dockerfile.backend (local docker-compose
+# stack) — smaller context, faster and more reproducible builds.
 .git
 .gitignore
 .github
-.gitattributes
 .claude
 .freebuff
 .merge-backup
@@ -23,7 +23,7 @@ frontend/node_modules
 frontend/dist
 frontend/.vite
 
-# Local databases / dumps — the image seeds its own ephemeral DB on boot
+# Local databases / dumps — the container seeds its own DB
 *.db
 *.sqlite
 data/*.dump
