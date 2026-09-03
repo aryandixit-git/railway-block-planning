@@ -1,4 +1,4 @@
-import { Activity, Boxes, GitCommitVertical, Play, Timer, Workflow, BrainCircuit, Target, CheckCircle2 } from"lucide-react";
+import { Activity, AlertTriangle, Boxes, GitCommitVertical, Play, Timer, Workflow, BrainCircuit, Target, CheckCircle2 } from"lucide-react";
 import { useMemo, useState } from"react";
 import {
  Bar,
@@ -13,6 +13,7 @@ import {
 import { MetricCard } from"@/components/MetricCard";
 import {
  OccupancyTimeline,
+ TONE_SWATCH,
  type BarTone,
  type TimelineItem,
  type TimelineLane,
@@ -28,10 +29,9 @@ import { useToast } from"@/components/ui/toast";
 import * as api from"@/lib/api";
 import { ApiError } from"@/lib/api";
 import { useAsync } from"@/lib/hooks";
+import { SOURCE_TONE } from"@/lib/plan";
 import type { OptimizationResult, PlanTask, SimulationComparison, SourceSystem } from"@/lib/types";
 import { cn, fmtDuration, num, shortHash, titleCase } from"@/lib/utils";
-
-const SOURCE_TONE: Record<SourceSystem, BarTone> = { TMS:"rail", SMMS:"green", TDMS:"secondary"};
 
 export function OptimizationResults() {
  const { toast } = useToast();
@@ -106,6 +106,12 @@ export function OptimizationResults() {
  const board = useMemo(() => buildPlanBoard(planTasks), [planTasks]);
  const comparison = useMemo(() => extractComparison(simRun), [simRun]);
  const optMetrics = useMemo(() => scalarEntries(optRun?.metrics), [optRun]);
+ // Content fingerprint of the plan itself (see the header below for why it is not
+ // output_hash). Older runs solved before the solver emitted it have none.
+ const planHash = useMemo(() => {
+  const v = (optRun?.metrics as Record<string, unknown> | null | undefined)?.plan_hash;
+  return typeof v ==="string"? v : null;
+ }, [optRun]);
 
  const sectionOptions = [
   { value:"", label:"All sections"},
@@ -202,8 +208,14 @@ export function OptimizationResults() {
        </h3>
        <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-400">
         <GitCommitVertical className="h-3.5 w-3.5"/>
-        <span className="tabular text-primary"title={optRun.output_hash ?? undefined}>
-         Run #{optRun.run_id} ({shortHash(optRun.output_hash)})
+        {/* Identify the run by its PLAN fingerprint, not by output_hash. output_hash
+            covers the whole solve output including per-run timings and branch counts,
+            so two runs of identical inputs that produced the identical plan showed two
+            different hashes here — which reads as churn. metrics.plan_hash covers only
+            what the plan IS (task → track → minute → bundle), so it is stable across
+            re-runs and changes exactly when the plan does. */}
+        <span className="tabular text-primary"title={planHash ? `plan ${planHash}\noutput ${optRun.output_hash ?? "—"}` : (optRun.output_hash ?? undefined)}>
+         Run #{optRun.run_id} (plan {shortHash(planHash ?? optRun.output_hash)})
         </span>
         · {titleCase(optRun.horizon_type ?? horizon)} horizon
        </p>
@@ -213,7 +225,22 @@ export function OptimizationResults() {
        {simBusy ?"Simulating Traffic…":"Run Traffic Simulation"}
       </Button>
      </div>
-     
+
+     {/* Reproducibility. The solver reports whether phase 1 PROVED plan quality or
+         was cut off by the wall-clock guard; only the latter makes a re-run of the
+         same input return a different plan. Saying so here is the difference between
+         a known limit and the "it reshuffles every time" bug. */}
+     {(optRun.metrics as Record<string, unknown> | null)?.reproducible === false ? (
+      <div className="mb-5 flex items-start gap-2 rounded-xl border border-warning-impact/40 bg-warning-impact/10 px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
+       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-impact"/>
+       <span>
+        This plan is a good incumbent, not a proven optimum — the search hit its time
+        guard before finishing, so re-running the same inputs can return a different
+        plan. Narrow the section scope or shorten the horizon to get a reproducible run.
+       </span>
+      </div>
+     ) : null}
+
      <div className="space-y-6">
       {optMetrics.length > 0 ? (
        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -235,12 +262,18 @@ export function OptimizationResults() {
         <div className="mb-4 flex items-center justify-between">
          <p className="eyebrow text-slate-600 dark:text-slate-300">Scheduled Asset Windows</p>
         </div>
-        <OccupancyTimeline lanes={board.lanes} items={board.items} horizonMin={board.horizonMin} />
+        <OccupancyTimeline
+         lanes={board.lanes}
+         items={board.items}
+         horizonMin={board.horizonMin}
+         lockMin={Number((optRun.metrics as any)?.lock_min ?? 0) || 0}
+        />
         <div className="mt-4 flex flex-wrap gap-4 text-xs font-medium text-slate-600 dark:text-slate-400">
          <LegendChip tone="rail"label="Track (TMS)"/>
          <LegendChip tone="green"label="Signal (SMMS)"/>
          <LegendChip tone="secondary"label="Traction (TDMS)"/>
-         <span className="inline-flex items-center gap-1.5"><span className="text-warning-impact">🔒</span> locked window</span>
+         <span className="inline-flex items-center gap-1.5"><span className="text-warning-impact">🔒</span> must schedule (safety / overdue)</span>
+         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-6 rounded-sm bg-slate-400/30 ring-1 ring-inset ring-slate-400/40"/> frozen near term (lock)</span>
         </div>
        </div>
       ) : null}
@@ -392,11 +425,9 @@ function StatusLine({ label, status }: { label: string; status: string }) {
 }
 
 function LegendChip({ tone, label }: { tone: BarTone; label: string }) {
- const bg =
-  tone ==="rail"?"bg-primary": tone ==="green"?"bg-success-optimized": tone ==="secondary"?"bg-secondary": tone ==="blue"?"bg-blue-500":"bg-warning-impact";
  return (
   <span className="inline-flex items-center gap-1.5">
-   <span className={cn("h-3 w-3 rounded-sm", bg)} />
+   <span className={cn("h-3 w-3 rounded-sm", TONE_SWATCH[tone])} />
    {label}
   </span>
  );
@@ -455,7 +486,9 @@ function scalarEntries(metrics: Record<string, unknown> | null | undefined): [st
  if (!metrics) return [];
  if ("baseline"in metrics &&"optimized"in metrics) return [];
  return Object.entries(metrics).filter(
-  ([, v]) => typeof v ==="number"|| typeof v ==="string"
+  // plan_hash is shown as the run's fingerprint in the header; a 64-char digest
+  // makes a useless metric tile.
+  ([k, v]) => k !=="plan_hash"&& (typeof v ==="number"|| typeof v ==="string")
  ) as [string, number | string][];
 }
 

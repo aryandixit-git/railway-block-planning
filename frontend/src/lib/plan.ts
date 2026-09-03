@@ -9,7 +9,12 @@ import type { BarTone, TimelineItem, TimelineLane } from "@/components/Occupancy
 import type { PlanTask, SourceSystem } from "@/lib/types";
 import { titleCase } from "@/lib/utils";
 
-export const SOURCE_TONE: Record<SourceSystem, BarTone> = { TMS: "rail", SMMS: "blue", TDMS: "steel" };
+/**
+ * Asset-window colour by source system — the single source of truth for both the
+ * optimizer's plan board and the what-if repaired board, so the same asset type
+ * is the same colour on both pages.
+ */
+export const SOURCE_TONE: Record<SourceSystem, BarTone> = { TMS: "rail", SMMS: "green", TDMS: "secondary" };
 
 /**
  * Derive the berth-board plan tasks from the optimizer's own output. The solver

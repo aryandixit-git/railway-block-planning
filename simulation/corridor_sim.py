@@ -7,13 +7,29 @@ A discrete-event corridor model that answers the one question a block-planning
 demo has to answer credibly: *does the optimized plan actually beat business-as-
 usual, and by how much?* It builds two schedules over the SAME synthetic traffic —
 
-  • baseline  — a naive day-shift planner: tasks worked back-to-back during the
-                day, one possession per task, no bundling, traffic ignored.
-  • optimized — traffic-aware: high-criticality first, compatible work bundled
-                into a shared possession, windows dropped into the low-traffic
-                night trough, near-term commitments respected (locked).
+  • baseline  — business-as-usual: possessions booked first-come-first-served in
+                the SAME permitted windows the solver is bound by, one task per
+                block, no bundling, traffic ignored. (Offline, with no window data,
+                it degrades to the original naive day-shift planner.)
+  • optimized — **the CP-SAT plan itself**, replayed window-for-window from
+                OptimizationRun.metrics["schedule"] (`windows_from_plan`). When
+                there is no plan to replay (no DB session, or a run that predates
+                the schedule payload) it falls back to `optimized_schedule`, a
+                traffic-aware greedy placer, and says so in `note`.
 
 — then runs each past the same trains and measures the difference.
+
+Both arms get the same tracks, the same permitted possession windows and the same
+horizon; the only difference is judgement. That symmetry is load-bearing: an
+unconstrained baseline "completes" work the plan is not permitted to touch, which
+inverts every completion metric and makes the optimizer look worse the more
+faithfully it obeys the possession policy.
+
+Replaying the real plan is the other half of the point. The greedy placer shares
+this module's own assumptions with the baseline, so pitting the two against each
+other measured nothing about the solver and could not lose. Replaying
+metrics["schedule"] means the simulation can genuinely disagree with CP-SAT —
+which is what makes agreement worth reporting.
 
 CONTRACT (frozen — Member 1's job wiring in app/jobs.py depends on it)
 ----------------------------------------------------------------------
@@ -46,9 +62,10 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
-__all__ = ["run_comparison", "build_default_scenario", "Scenario"]
+__all__ = ["run_comparison", "build_default_scenario", "Scenario", "windows_from_plan"]
 
 # Modelling constants (minutes). Deliberately explicit so they are auditable.
 SETUP_MIN = 10.0            # possession setup + teardown guard per distinct block
@@ -81,6 +98,13 @@ class MaintenanceItem:
     safety_flagged: bool
     forced: bool             # near-term / locked commitment — pinned in place
     earliest_min: float      # earliest permissible start (respects the lock window)
+    # Resource demand, from MaintenanceTask.required_resources. Appended with
+    # defaults so positional construction elsewhere keeps working. These are what
+    # CP-SAT's H3 (AddCumulative) meters, and they are usually the BINDING
+    # constraint — not line-time. A baseline that ignores them books gangs and
+    # tampers that do not exist.
+    crew: int = 1
+    equipment: int = 0
 
 
 @dataclass(frozen=True)
@@ -101,6 +125,22 @@ class Scenario:
     setup_min: float = SETUP_MIN
     diversion_penalty_min: float = DIVERSION_PENALTY_MIN
     day_shift_start_min: float = DAY_SHIFT_START_MIN
+    # The CP-SAT plan being simulated, verbatim from OptimizationRun.metrics
+    # ["schedule"]. When present the optimized arm REPLAYS it instead of running
+    # its own heuristic — otherwise the comparison measures this module's greedy
+    # placer against its own naive placer and says nothing about the solver.
+    plan_rows: Optional[list[dict]] = None
+    # Permitted possession windows per track, in solver minutes, from the available
+    # Block rows. BOTH arms are bound by these: a naive planner is naive about
+    # ordering and bundling, not free to block the line outside its permitted
+    # window. Without this the baseline is not business-as-usual, it is a fantasy
+    # with unlimited line-time, and it "completes" work the plan is not allowed to.
+    windows_by_track: Optional[dict[int, list[tuple[float, float]]]] = None
+    # Network-wide resource pools (Resource rows), the same numbers CP-SAT meters
+    # with AddCumulative. 0 = unknown → the constraint is not applied.
+    crew_capacity: int = 0
+    equipment_capacity: int = 0
+
 
 
 @dataclass
@@ -127,6 +167,16 @@ class SimStats:
     total_delay_min: float = 0.0
     conflicts: int = 0
     diversions: int = 0
+    # Delay from trains held behind a possession that blocks EVERY track on their
+    # section, split out because it behaves nothing like a diversion: a diversion
+    # costs one fixed penalty, a wait costs however long the possession still has
+    # to run. A handful of waits can therefore outweigh a hundred diversions, and
+    # without the split `total_delay_min` looks inexplicable when it moves.
+    wait_min: float = 0.0
+
+    @property
+    def waits(self) -> int:
+        return self.conflicts - self.diversions
 
 
 # ============================================================================
@@ -149,6 +199,27 @@ def track_count_map(scn: Scenario) -> dict[int, int]:
     for t in scn.tracks:
         counts[t.section_id] = counts.get(t.section_id, 0) + 1
     return counts
+
+
+def tracks_by_section(scn: Scenario) -> dict[int, list[int]]:
+    """track_ids per section, sorted. The unit of occupancy is the TRACK, not the
+    section: CP-SAT's H1 (AddNoOverlap) is per track, so two possessions on the two
+    tracks of a double-line section are legal and simultaneous. Modelling occupancy
+    per section would serialize exactly the parallelism the solver planned."""
+    out: dict[int, list[int]] = {}
+    for t in scn.tracks:
+        out.setdefault(t.section_id, []).append(t.track_id)
+    for v in out.values():
+        v.sort()
+    return out
+
+
+def alternate_map(scn: Scenario) -> dict[int, bool]:
+    """A section offers an off-corridor alternate route if any of its tracks says so."""
+    out: dict[int, bool] = {}
+    for t in scn.tracks:
+        out[t.section_id] = out.get(t.section_id, False) or t.has_alternate
+    return out
 
 
 def arrivals_by_section(scn: Scenario) -> dict[int, list[float]]:
@@ -187,8 +258,19 @@ def _completed(w: Window, horizon_min: float) -> bool:
 
 
 def baseline_schedule(scn: Scenario) -> list[Window]:
-    """Naive day-shift plan: for each section, work tasks back-to-back starting at
-    the day-shift start, one possession per task, no bundling, traffic ignored."""
+    """Business-as-usual planning. Two flavours, picked by whether the scenario
+    knows its permitted possession windows:
+
+    * windows known (the DB path) → `_baseline_in_windows`: the naive planner is
+      naive about ORDER and BUNDLING, not free to ignore the possession policy.
+      It gets exactly the line-time CP-SAT gets, and is measured on what it does
+      with it.
+    * no windows (synthetic / offline) → the original naive day-shift plan: per
+      section, tasks worked back-to-back from the day-shift start, traffic ignored.
+    """
+    if scn.windows_by_track:
+        return _baseline_in_windows(scn)
+
     windows: list[Window] = []
     by_section: dict[int, list[MaintenanceItem]] = {}
     for m in scn.maintenance:
@@ -208,6 +290,86 @@ def baseline_schedule(scn: Scenario) -> list[Window]:
             w.completed = _completed(w, scn.horizon_min)
             windows.append(w)
             cursor = end + scn.setup_min
+    return windows
+
+
+def _fits(booked: list[tuple[float, float, int]], start: float, end: float,
+          need: int, cap: int) -> bool:
+    """Would adding `need` units of a pool over [start, end) exceed `cap`?
+
+    Mirrors CP-SAT's H3 (`AddCumulative`) on the network-wide crew and equipment
+    pools. Load only ever rises at an interval start, so testing `start` plus every
+    booked start falling inside the candidate span is sufficient. `cap == 0` means
+    the pool size is unknown, and the constraint is simply not applied.
+    """
+    if need <= 0 or cap <= 0:
+        return True
+    for p in [start] + [b0 for (b0, _b1, _d) in booked if start < b0 < end]:
+        load = sum(d for (b0, b1, d) in booked if b0 <= p < b1)
+        if load + need > cap:
+            return False
+    return True
+
+
+def _baseline_in_windows(scn: Scenario) -> list[Window]:
+    """First-come-first-served possession booking inside the permitted windows.
+
+    This is the honest counterfactual for the CP-SAT plan: same tracks, same
+    windows, same horizon, same crew and equipment pools — the only difference is
+    judgement. The naive planner takes tasks in submission order (task_id), gives
+    each its own possession, never bundles compatible work, and never looks at the
+    traffic profile. It is bound by the same lock boundary (`earliest_min`, carried
+    from the solver's lock_min) — nobody gets to retroactively book the frozen near
+    term — and it cannot book a gang or a tamper that is already out on another
+    job. Whatever will not fit is left in the backlog, exactly as the solver leaves
+    work unscheduled — so `maintenance_completed` compares like with like instead of
+    rewarding the arm that ignored the policy.
+    """
+    windows: list[Window] = []
+    # Booking cursor per (track, window): where the next possession can start.
+    free: dict[int, list[list[float]]] = {
+        tr: [[w0, w1] for w0, w1 in sorted(wins)]
+        for tr, wins in scn.windows_by_track.items()
+    }
+    # Network-wide resource ledgers — the same pools CP-SAT meters with H3.
+    crew_booked: list[tuple[float, float, int]] = []
+    equip_booked: list[tuple[float, float, int]] = []
+
+    for m in sorted(scn.maintenance, key=lambda m: m.task_id):
+        need = m.duration_min
+        placed = False
+        for slot in free.get(m.track_id, ()):
+            base = max(slot[0], m.earliest_min)
+            # Candidate starts: the cursor, then each moment a booked gang or
+            # tamper comes free. "Nothing free right now → try later tonight →
+            # else try tomorrow night." No demand levelling, just first-fit.
+            for start in [base] + sorted({e for (_s, e, _d) in crew_booked + equip_booked
+                                          if base < e <= slot[1]}):
+                end = start + need
+                if end > slot[1] + 1e-9 or end > scn.horizon_min + 1e-9:
+                    break                       # candidates ascend — no later one fits
+                if not (_fits(crew_booked, start, end, m.crew, scn.crew_capacity)
+                        and _fits(equip_booked, start, end, m.equipment,
+                                  scn.equipment_capacity)):
+                    continue
+                slot[0] = end + scn.setup_min   # one task per possession, plus guard
+                if m.crew > 0:
+                    crew_booked.append((start, end, m.crew))
+                if m.equipment > 0:
+                    equip_booked.append((start, end, m.equipment))
+                w = Window(
+                    track_id=m.track_id, section_id=m.section_id,
+                    start_min=start, end_min=end, members=[m.task_id],
+                    work_min=m.duration_min, criticality=m.criticality,
+                    bundle_id=None, forced=m.forced,
+                )
+                w.completed = _completed(w, scn.horizon_min)
+                windows.append(w)
+                placed = True
+                break
+            if placed:
+                break
+    windows.sort(key=lambda w: (w.start_min, w.track_id, w.members[0]))
     return windows
 
 
@@ -284,6 +446,70 @@ def _unit_from_members(members: list[MaintenanceItem], section_id: int,
     }
 
 
+def windows_from_plan(scn: Scenario, schedule_rows: list[dict]) -> list[Window]:
+    """Replay the CP-SAT plan: turn OptimizationRun.metrics["schedule"] rows into
+    possession windows verbatim. This is the optimized arm whenever a real plan is
+    available — `start_min`/`end_min` are the solver's own numbers, untouched, so the
+    simulation is evaluating the plan rather than re-deriving one.
+
+    Rows sharing a `bundle_id` become ONE possession (that is what a bundle is: one
+    block, several crews). Rows with no bundle_id are singletons. A row whose task is
+    not in the scenario is skipped — the scenario is the authority on what exists.
+
+    The solver lanes an unblocked task on a pseudo-track named "free-N" (it has no
+    Block, so no real track); those are mapped back to the item's own track_id, which
+    `scenario_from_db` took from Block.track_id.
+    """
+    by_id = {m.task_id: m for m in scn.maintenance}
+    groups: dict[tuple, list[MaintenanceItem]] = {}
+    order: list[tuple] = []
+    bundles: dict[tuple, Optional[int]] = {}
+    starts: dict[tuple, float] = {}
+    ends: dict[tuple, float] = {}
+
+    for row in schedule_rows:
+        raw_task = row.get("task_id")
+        try:
+            m = by_id.get(int(raw_task))
+        except (TypeError, ValueError):
+            m = None
+        if m is None:
+            continue
+        raw_bundle = row.get("bundle_id")
+        try:
+            bid = None if raw_bundle in (None, "") else int(raw_bundle)
+        except (TypeError, ValueError):
+            bid = None
+        key = ("b", bid) if bid is not None else ("t", m.task_id)
+        r_start = float(row.get("start_min") or 0.0)
+        r_end = float(row.get("end_min") or 0.0)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+            bundles[key] = bid
+            starts[key], ends[key] = r_start, r_end
+        else:
+            # Solver rows in one bundle share a window; be tolerant of rounding.
+            starts[key] = min(starts[key], r_start)
+            ends[key] = max(ends[key], r_end)
+        groups[key].append(m)
+
+    windows: list[Window] = []
+    for key in order:
+        members = sorted(groups[key], key=lambda m: m.task_id)
+        u = _unit_from_members(members, members[0].section_id, bundle_id=bundles[key])
+        w = Window(
+            track_id=u["track_id"], section_id=u["section_id"],
+            start_min=starts[key], end_min=ends[key],
+            members=u["members"], work_min=u["work"], criticality=u["criticality"],
+            bundle_id=u["bundle_id"], forced=u["forced"],
+        )
+        w.completed = _completed(w, scn.horizon_min)
+        windows.append(w)
+    windows.sort(key=lambda w: (w.start_min, w.track_id, w.members[0]))
+    return windows
+
+
 # ============================================================================
 # Traffic response — analytic pass (pure) and SimPy pass (lazy import)
 # ============================================================================
@@ -299,60 +525,87 @@ def conflicts_in_window(scn: Scenario, w: Window) -> int:
     )
 
 
+# The conflict rule, stated once so both engines below implement the same thing
+# (asserted by test_simpy_event_loop_matches_analytic_pass):
+#
+#   held = tracks of this section carrying an active possession at the arrival
+#   • no track held                       → the train passes, no conflict
+#   • some track free, or an alternate     → conflict + DIVERSION (fixed penalty)
+#     route exists
+#   • every track on the section held      → conflict + WAIT until the first track
+#                                            frees (min over held tracks of the
+#                                            latest overlapping end)
+#
+# The middle case is why per-track occupancy matters: on a double-line section the
+# solver may take one track and leave the other for traffic. Charging that train a
+# full block-clearance wait — as a per-section resource does — makes the simulation
+# punish precisely the parallelism the plan was optimizing for.
 def simulate_analytic(scn: Scenario, windows: list[Window]) -> SimStats:
-    """Closed-form equivalent of the SimPy pass. A train meeting an active
-    possession on its section either diverts (double-line: fixed penalty) or waits
-    for the block to clear (single-line: until the latest overlapping window ends)."""
-    dbl = double_line_map(scn)
+    """Closed-form equivalent of the SimPy pass, implementing the rule above."""
+    per_section = tracks_by_section(scn)
+    alt = alternate_map(scn)
     stats = SimStats()
     for tr in scn.trains:
         active = _active_windows_at(windows, tr.section_id, tr.arrival_min)
         if not active:
             continue
         stats.conflicts += 1
-        if dbl.get(tr.section_id, False):
+        all_tracks = per_section.get(tr.section_id) or []
+        held: dict[int, float] = {}
+        for w in active:
+            held[w.track_id] = max(held.get(w.track_id, 0.0), w.end_min)
+        free_track = len(held) < len(all_tracks)
+        if free_track or alt.get(tr.section_id, False):
             stats.diversions += 1
             stats.total_delay_min += scn.diversion_penalty_min
         else:
-            clear_at = max(w.end_min for w in active)
-            stats.total_delay_min += max(0.0, clear_at - tr.arrival_min)
+            clear_at = min(held.values())          # first track to free up
+            waited = max(0.0, clear_at - tr.arrival_min)
+            stats.wait_min += waited
+            stats.total_delay_min += waited
     return stats
 
 
 def simulate_simpy(scn: Scenario, windows: list[Window]) -> SimStats:
-    """Genuine discrete-event pass. Possessions occupy a per-section line resource;
-    trains are processes that time out to their arrival, and — if the line is held —
-    either divert (double) or queue for release (single). Equivalent to the analytic
-    pass by construction, but driven by SimPy's event clock."""
+    """Genuine discrete-event pass. Each TRACK is a unit-capacity resource; trains are
+    processes that time out to their arrival and then apply the rule above. Equivalent
+    to the analytic pass by construction, but driven by SimPy's event clock."""
     import simpy  # lazy: only needed on this path
 
     env = simpy.Environment()
-    sids = section_ids(scn)
-    line = {sid: simpy.Resource(env, capacity=1) for sid in sids}
-    dbl = double_line_map(scn)
+    per_section = tracks_by_section(scn)
+    alt = alternate_map(scn)
+    known_tracks = {t.track_id for t in scn.tracks}
+    line = {tid: simpy.Resource(env, capacity=1)
+            for tid in known_tracks | {w.track_id for w in windows}}
     stats = SimStats()
 
     def possession(w: Window):
         yield env.timeout(w.start_min)
-        with line[w.section_id].request() as req:
+        with line[w.track_id].request() as req:
             yield req
             yield env.timeout(w.span_min)
 
     def train(tr: TrainRun):
         yield env.timeout(tr.arrival_min)
-        res = line[tr.section_id]
-        if res.count == 0:                    # line clear — proceed unimpeded
+        all_tracks = per_section.get(tr.section_id) or []
+        held = [tid for tid in all_tracks if line[tid].count > 0]
+        if not held:                              # every track clear — proceed
             return
         stats.conflicts += 1
-        if dbl.get(tr.section_id, False):     # double-line — divert to parallel line
-            stats.diversions += 1
+        if len(held) < len(all_tracks) or alt.get(tr.section_id, False):
+            stats.diversions += 1                 # parallel track / alternate route
             stats.total_delay_min += scn.diversion_penalty_min
             yield env.timeout(scn.diversion_penalty_min)
-        else:                                 # single-line — wait for the block to clear
-            t0 = env.now
-            with res.request() as req:        # queues behind the active possession
-                yield req
-                stats.total_delay_min += env.now - t0
+        else:                                     # fully blocked — wait for the first
+            t0 = env.now                          # track to free up
+            reqs = [line[tid].request() for tid in held]
+            yield env.any_of(reqs)
+            stats.wait_min += env.now - t0
+            stats.total_delay_min += env.now - t0
+            for req in reqs:                      # both calls are no-ops on a request
+                req.cancel()                      # that was not granted / not queued
+                req.resource.release(req)
 
     for w in windows:
         if w.start_min < scn.horizon_min:
@@ -372,8 +625,14 @@ def metrics_from(scn: Scenario, windows: list[Window], stats: SimStats) -> dict:
     The completion-flavoured metrics measure *plan quality*, not just raw
     throughput, so an optimized plan still wins even when both plans finish every
     task within an ample horizon:
-      • block_utilization_pct — packing efficiency: maintenance work delivered per
-        minute of possession granted (bundling packs more work into less line-time).
+      • block_utilization_pct — of the line-time we took, how much was productive
+        possession rather than setup/teardown guard. Bundling n tasks into one block
+        pays n-1 setups back, so it moves this number. It is a ratio of the same
+        window set on both sides, so it is a true percentage — no clamp.
+      • crew_parallelism — work delivered per minute of possession held. 1.0 means
+        every block ran one crew; >1.0 is the bundling payoff. This is the quantity
+        that used to be reported AS block_utilization_pct, where it exceeded 100%
+        and was silently clamped — it is a multiplier, not a percentage.
       • asset_availability_pct — criticality-weighted completion, discounted by
         timeliness: servicing an asset while trains are running degrades its
         effective return-to-service, so windows placed in traffic score lower.
@@ -390,9 +649,12 @@ def metrics_from(scn: Scenario, windows: list[Window], stats: SimStats) -> dict:
     done_tasks = sum(len(w.members) for w in completed)
     bundled_tasks = sum(len(w.members) for w in windows if len(w.members) >= 2)
 
-    # Packing efficiency: work delivered vs possession (span + setup) granted.
+    # Productive possession vs. total line-time granted (possession + setup guard).
+    held = sum(w.span_min for w in used)
+    granted = held + scn.setup_min * len(used)
+    # Crew-hours delivered per minute of possession — the bundling multiplier.
+    done_span = sum(w.span_min for w in completed)
     work_delivered = sum(w.work_min for w in completed)
-    granted = sum(w.span_min + scn.setup_min for w in used) or 1.0
 
     # Timeliness-discounted, criticality-weighted completion.
     avail_num = 0.0
@@ -403,7 +665,10 @@ def metrics_from(scn: Scenario, windows: list[Window], stats: SimStats) -> dict:
     return {
         "total_delay_min": round(stats.total_delay_min, 1),
         "blocks_used": len(used),
-        "block_utilization_pct": round(min(100.0, work_delivered / granted * 100.0), 1),
+        "block_utilization_pct": round(held / granted * 100.0, 1) if granted else 0.0,
+        "possession_granted_min": round(granted, 1),
+        "work_delivered_min": round(work_delivered, 1),
+        "crew_parallelism": round(work_delivered / done_span, 2) if done_span else 0.0,
         "maintenance_completed": done_tasks,
         "maintenance_total": total_tasks,
         "alternate_line_utilization_pct": (
@@ -412,6 +677,15 @@ def metrics_from(scn: Scenario, windows: list[Window], stats: SimStats) -> dict:
         "asset_availability_pct": round(min(100.0, avail_num / total_crit * 100.0), 1),
         "bundling_rate": round(bundled_tasks / total_tasks, 3) if total_tasks else 0.0,
         "trains_simulated": n_trains,
+        "conflicts": stats.conflicts,
+        # The delay decomposition. total_delay_min = diversions x penalty + wait_min,
+        # and the two halves move independently: bundling cuts the number of
+        # possessions (fewer diversions) while making each one longer (a costlier
+        # wait for anything caught behind it on a fully-blocked section).
+        "diversions": stats.diversions,
+        "waits": stats.waits,
+        "wait_min": round(stats.wait_min, 1),
+        "diversion_delay_min": round(stats.total_delay_min - stats.wait_min, 1),
     }
 
 
@@ -427,11 +701,24 @@ def _improvement(base: dict, opt: dict) -> dict:
     return {
         "delay_saved_min": round(bd - od, 1),
         "delay_reduction_pct": round((1 - od / bd) * 100.0, 1) if bd > 0 else 0.0,
+        # Why the delay moved. `delay_saved_min` on its own is unreadable at these
+        # counts: a plan that removes 18 possessions but makes one of them long
+        # enough to hold a single train an extra hour posts a NET LOSS driven by
+        # one event. These two say which half moved.
+        "diversion_delay_saved_min": round(
+            (base.get("diversion_delay_min") or 0.0)
+            - (opt.get("diversion_delay_min") or 0.0), 1),
+        "wait_delay_saved_min": round(
+            (base.get("wait_min") or 0.0) - (opt.get("wait_min") or 0.0), 1),
         "blocks_saved": (base.get("blocks_used") or 0) - (opt.get("blocks_used") or 0),
         "block_utilization_pp": delta("block_utilization_pct"),
         "asset_availability_pp": delta("asset_availability_pct"),
         "maintenance_completed_delta": delta("maintenance_completed", 0),
         "bundling_rate": opt.get("bundling_rate"),
+        "crew_parallelism": opt.get("crew_parallelism"),
+        "possession_saved_min": round(
+            (base.get("possession_granted_min") or 0.0)
+            - (opt.get("possession_granted_min") or 0.0), 1),
     }
 
 
@@ -509,14 +796,42 @@ def build_default_scenario(plan_id: int = 0, seed: Optional[int] = None) -> Scen
 # ============================================================================
 # DB extraction (best-effort; untested offline — falls back to synthetic)
 # ============================================================================
+def _naive(value) -> Optional[datetime]:
+    """Coerce an ISO string or datetime to a naive datetime, or None. Everything in
+    this module works in naive local minutes off one origin; mixing an aware and a
+    naive datetime raises, which the caller would swallow as 'no DB scenario'."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=None) if value.tzinfo is not None else value
+
+
+def _minutes_since(when, origin: datetime) -> float:
+    dt = _naive(when)
+    return 0.0 if dt is None else (dt - origin).total_seconds() / 60.0
+
+
 def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
     """Best-effort load of a corridor scenario from the live schema. Returns None
     on any shortfall so run_comparison can fall back to the synthetic corridor —
     the demo must never surface an empty simulation. Lazily imports models so the
-    module stays importable without the backend on the path."""
+    module stays importable without the backend on the path.
+
+    Everything here is aligned to the solver's own frame of reference so the two
+    are directly comparable: minute 0 is metrics["origin_iso"] (the solver's origin,
+    not the plan's generated_at), occupancy is per Track row (not one track per
+    section), each task's lane is its Block.track_id (the same lane CP-SAT used), and
+    `forced`/`earliest_min` come from the plan rather than being assumed away."""
     try:
         from app.models import (  # lazy — backend only present at runtime
-            MaintenanceTask, OptimizationRun, Plan, Route, RouteSection, Track, Train, TrainSchedule,
+            Block, MaintenanceTask, OptimizationRun, Plan, Route, RouteSection, Track,
+            Train, TrainSchedule,
         )
     except Exception:
         return None
@@ -526,19 +841,69 @@ def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
         horizon_type = getattr(getattr(plan, "horizon_type", None), "value", None)
         horizon_min = float(30 * DAY_MIN if horizon_type == "monthly" else 7 * DAY_MIN)
 
-        # Topology: a section is double-line if it has >= 2 tracks, or a route
-        # crossing it is double-line.
+        # The plan's optimization run carries the schedule, the solver origin and
+        # the lock boundary. All optional: a run predating them still simulates.
+        run_metrics: dict = {}
+        if getattr(plan, "run_id", None):
+            run = db.get(OptimizationRun, plan.run_id)
+            if run and isinstance(run.metrics, dict):
+                run_metrics = run.metrics
+        plan_rows = run_metrics.get("schedule") or None
+        if not isinstance(plan_rows, list):
+            plan_rows = None
+        scope = run_metrics.get("section_ids") or None
+        lock_min = float(run_metrics.get("lock_min") or 0.0)
+        forced_ids: set[int] = set()
+        sched_ids: set[int] = set()
+        for row in (plan_rows or []):
+            try:
+                tid = int(row.get("task_id"))
+            except (TypeError, ValueError):
+                continue
+            sched_ids.add(tid)
+            if row.get("forced"):
+                forced_ids.add(tid)
+
+        # THE CANDIDATE SET — the work this run was actually asked to plan.
+        # The solver only considers tasks whose preferred_window opens inside the
+        # horizon; metrics["tasks_out_of_horizon"] counts the rest, and on the seeded
+        # network that is the large majority of the backlog. Both arms have to draw
+        # from the same set: hand the baseline the whole multi-month backlog and it
+        # "completes" more jobs than the plan does purely because it was given work
+        # the solver was never given, which inverts every completion metric.
+        candidates: Optional[set[int]] = None
+        if plan_rows is not None:
+            candidates = set(sched_ids)
+            for tid in (run_metrics.get("unscheduled_task_ids") or []):
+                try:
+                    candidates.add(int(tid))
+                except (TypeError, ValueError):
+                    continue
+
+        # ONE clock, resolved before anything is converted to minutes. The solver's
+        # minute 0 is metrics["origin_iso"]; anchoring on plan.generated_at instead
+        # would put the replayed windows and the traffic on two different axes, so a
+        # possession placed in the night trough could land in the morning peak purely
+        # from the offset between the two anchors.
+        base_origin = _naive(run_metrics.get("origin_iso")) or _naive(
+            getattr(plan, "generated_at", None))
+
+        # Topology: one TrackInfo per real track. A section is double-line if it has
+        # >= 2 tracks, or a route crossing it is double-line.
         rows = db.query(Track).all()
         if not rows:
             return None
         counts: dict[int, int] = {}
-        first_track: dict[int, int] = {}
+        section_of_track: dict[int, int] = {}
         for t in rows:
             counts[t.section_id] = counts.get(t.section_id, 0) + 1
-            first_track.setdefault(t.section_id, t.track_id)
+            section_of_track[t.track_id] = t.section_id
 
         double_sections: set[int] = {sid for sid, c in counts.items() if c >= 2}
+        routes_per_section: dict[int, set[int]] = {}
         try:
+            for rs in db.query(RouteSection).all():
+                routes_per_section.setdefault(rs.section_id, set()).add(rs.route_id)
             for rt in db.query(Route).all():
                 ct = getattr(getattr(rt, "corridor_type", None), "value", "") or ""
                 if "double" in ct:
@@ -548,40 +913,117 @@ def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
             pass  # routes are optional for the topology signal
 
         tracks = [
-            TrackInfo(first_track[sid], sid, sid in double_sections, sid in double_sections)
-            for sid in counts
+            TrackInfo(t.track_id, t.section_id,
+                      t.section_id in double_sections,
+                      # An alternate route is an OFF-corridor escape — a second route
+                      # crossing this section. A double-line section's parallel track
+                      # is not that: it is its own TrackInfo, and diverting onto it
+                      # now depends on it actually being free.
+                      has_alternate=len(routes_per_section.get(t.section_id, ())) >= 2)
+            for t in sorted(rows, key=lambda r: r.track_id)
         ]
+        if scope:
+            tracks = [t for t in tracks if t.section_id in set(scope)]
+            if not tracks:
+                return None
+        in_scope_tracks = {t.track_id for t in tracks}
 
-        # Backlog → maintenance items.
+        # Backlog → maintenance items, laned by Block.track_id exactly as the solver
+        # lanes them, and scoped by TRACK OWNERSHIP (not MaintenanceTask.section_id,
+        # which can disagree with the block's track — that was bug 1).
+        track_of_block: dict[int, int] = {}
+        windows_by_track: dict[int, list[tuple[float, float]]] = {}
+        try:
+            for b in db.query(Block).all():
+                track_of_block[b.block_id] = b.track_id
+                # Same permitted domain the solver builds (H5): available blocks
+                # only, converted to solver minutes off the shared origin.
+                if base_origin is None or b.start_time is None or b.end_time is None:
+                    continue
+                if (getattr(b, "availability_status", "") or "") != "available":
+                    continue
+                w0 = _minutes_since(b.start_time, base_origin)
+                w1 = _minutes_since(b.end_time, base_origin)
+                if w1 > w0:
+                    windows_by_track.setdefault(b.track_id, []).append((w0, w1))
+        except Exception:
+            pass
+
         maintenance: list[MaintenanceItem] = []
         q = db.query(MaintenanceTask).filter(
             MaintenanceTask.status.in_(["pending", "approved", "scheduled"])
         )
-        # Scope the backlog to the sections the plan was actually solved for, so
-        # the simulated "optimized" arm covers the same work the plan does.
-        if plan.run_id:
-            run = db.get(OptimizationRun, plan.run_id)
-            section_ids = (run.metrics or {}).get("section_ids") if run else None
-            if section_ids:
-                q = q.filter(MaintenanceTask.section_id.in_(section_ids))
         for m in q.all():
+            track_id = track_of_block.get(m.block_id) if m.block_id else None
+            section_id = section_of_track.get(track_id, m.section_id) if track_id else m.section_id
+            if track_id is None:
+                # No block: it has no lane. Put it on the section's lowest track so
+                # it still occupies something physical.
+                track_id = min((tid for tid, sid in section_of_track.items()
+                                if sid == section_id), default=None)
+            if track_id is None or track_id not in in_scope_tracks:
+                continue
+            if candidates is not None:
+                if m.task_id not in candidates:
+                    continue                    # not in this run's problem at all
+            elif base_origin is not None:
+                # No schedule to read the candidate set off (a legacy run): mirror
+                # the solver's own horizon filter so the greedy arm and the baseline
+                # still face the same backlog.
+                pw = m.preferred_window if isinstance(m.preferred_window, dict) else {}
+                pw_start = _naive(pw.get("start"))
+                if pw_start is not None and \
+                        (pw_start - base_origin).total_seconds() / 60.0 >= horizon_min:
+                    continue
             sc = m.safety_constraints or {}
             crit = m.computed_criticality_score
             if crit is None:
                 crit = float(m.submitted_priority or 3)
+            # Resource demand exactly as the solver reads it (H3). A missing "crew"
+            # key means one gang, matching the solver's own default.
+            rr = m.required_resources if isinstance(m.required_resources, dict) else {}
+            try:
+                need_crew = int(rr.get("crew", 1) or 0)
+            except (TypeError, ValueError):
+                need_crew = 1
+            try:
+                need_equip = int(rr.get("equipment", 0) or 0)
+            except (TypeError, ValueError):
+                need_equip = 0
             maintenance.append(MaintenanceItem(
-                task_id=m.task_id, section_id=m.section_id,
-                track_id=first_track.get(m.section_id, m.section_id),
+                task_id=m.task_id, section_id=section_id, track_id=track_id,
                 asset_type=m.asset_type or "",
                 source_system=getattr(getattr(m, "source_system", None), "value", "TMS"),
                 duration_min=float(m.estimated_duration or 60),
                 criticality=float(crit),
                 compatibility_group=m.compatibility_group,
                 safety_flagged=bool(sc.get("safety_flagged", False)) if isinstance(sc, dict) else False,
-                forced=False, earliest_min=0.0,
+                forced=m.task_id in forced_ids,
+                # The solver exempts forced work from the lock and holds everything
+                # else until lock_min — carry that same boundary, don't assume 0.
+                earliest_min=0.0 if m.task_id in forced_ids else lock_min,
+                crew=need_crew, equipment=need_equip,
             ))
         if not maintenance:
             return None
+
+        # Resource pools: Resource row counts, the same numbers the solver hands to
+        # AddCumulative. Read from the run metrics when the solver recorded them so
+        # both arms are metered against one figure; fall back to counting rows.
+        crew_cap = int(run_metrics.get("crew_capacity") or 0)
+        equip_cap = int(run_metrics.get("equipment_capacity") or 0)
+        if not crew_cap or not equip_cap:
+            try:
+                from app.models import Resource, ResourceType
+                for rtype, attr in ((ResourceType.crew, "crew"),
+                                    (ResourceType.equipment, "equipment")):
+                    n = db.query(Resource).filter(Resource.type == rtype).count()
+                    if attr == "crew":
+                        crew_cap = crew_cap or n
+                    else:
+                        equip_cap = equip_cap or n
+            except Exception:
+                pass
 
         # Traffic: each scheduled train touches the sections its route crosses.
         route_sections: dict[int, list[int]] = {}
@@ -592,29 +1034,54 @@ def scenario_from_db(db, plan_id: int) -> Optional[Scenario]:
             pass
 
         trains: list[TrainRun] = []
-        t0 = getattr(plan, "generated_at", None)
         try:
             scheds = db.query(TrainSchedule).all()
         except Exception:
             scheds = []
-        base_time = t0 or (min((s.planned_departure for s in scheds), default=None))
+        # Last resort only: no solver origin and no plan timestamp, so the earliest
+        # departure becomes minute 0. windows_by_track is empty in that case, which
+        # is deliberate — with no shared axis there is no window to enforce.
+        base_time = base_origin or _naive(
+            min((s.planned_departure for s in scheds if s.planned_departure), default=None))
+        in_scope_sections = {t.section_id for t in tracks}
+        fallback_section = maintenance[0].section_id
+        cat_of: dict[int, tuple[str, int]] = {}
+        dropped_out_of_horizon = 0
         for s in scheds:
-            if base_time is None:
-                arrival = 0.0
-            else:
-                arrival = (s.planned_departure - base_time).total_seconds() / 60.0
-            arrival = max(0.0, min(horizon_min - 1, arrival))
-            train = db.get(Train, s.train_id)
-            cat = getattr(getattr(train, "train_category", None), "value", "passenger")
-            prio = getattr(train, "priority", 3) if train else 3
-            for sid in route_sections.get(s.route_id, [m.section_id for m in maintenance[:1]]):
-                trains.append(TrainRun(s.train_id, sid, round(arrival, 1), prio, cat))
+            if s.planned_departure is None:
+                continue
+            arrival = 0.0 if base_time is None else _minutes_since(s.planned_departure, base_time)
+            # DROP traffic outside the horizon; do not clamp it. Clamping ran every
+            # later departure onto the horizon's last minute, which on the seeded
+            # 30-day timetable piled ~1000 phantom arrivals into one instant of the
+            # simulated week — a fake rush hour that both arms then had to dodge.
+            if arrival < 0.0 or arrival > horizon_min - 1:
+                dropped_out_of_horizon += 1
+                continue
+            if s.train_id not in cat_of:
+                train = db.get(Train, s.train_id)
+                cat_of[s.train_id] = (
+                    getattr(getattr(train, "train_category", None), "value", "passenger"),
+                    getattr(train, "priority", 3) if train else 3,
+                )
+            cat, prio = cat_of[s.train_id]
+            for sid in route_sections.get(s.route_id, [fallback_section]):
+                if sid in in_scope_sections:
+                    trains.append(TrainRun(s.train_id, sid, round(arrival, 1), prio, cat))
 
         if not trains:
             return None
 
         return Scenario(horizon_min=horizon_min, tracks=tracks,
-                        maintenance=maintenance, trains=trains)
+                        maintenance=maintenance, trains=trains, plan_rows=plan_rows,
+                        # Clipped to the horizon exactly as the solver clips them, so
+                        # neither arm can book line-time the plan could not have used.
+                        windows_by_track={
+                            tr: sorted((w0, min(w1, horizon_min)) for w0, w1 in w
+                                       if w0 < horizon_min)
+                            for tr, w in windows_by_track.items() if tr in in_scope_tracks
+                        } or None,
+                        crew_capacity=crew_cap, equipment_capacity=equip_cap)
     except Exception:
         return None
 
@@ -639,7 +1106,20 @@ def run_comparison(plan_id: int, db=None, scenario: Optional[Scenario] = None) -
                 notes.append("no DB session — synthetic corridor")
 
     base_win = baseline_schedule(scenario)
-    opt_win = optimized_schedule(scenario)
+    # The optimized arm is the CP-SAT plan itself whenever there is one to replay.
+    # The greedy placer is only a fallback: it shares every assumption with the
+    # baseline it is compared against, so on its own it cannot lose — and therefore
+    # proves nothing about the solver.
+    if scenario.plan_rows:
+        opt_win = windows_from_plan(scenario, scenario.plan_rows)
+        if opt_win:
+            notes.append(f"optimized arm = CP-SAT plan replayed ({len(opt_win)} possessions)")
+        else:
+            opt_win = optimized_schedule(scenario)
+            notes.append("plan had no replayable rows — greedy fallback")
+    else:
+        opt_win = optimized_schedule(scenario)
+        notes.append("no CP-SAT schedule on this plan — greedy fallback")
 
     # 2) Simulate both over the same traffic. Prefer real SimPy; fall back cleanly.
     engine = "simpy"
@@ -657,9 +1137,10 @@ def run_comparison(plan_id: int, db=None, scenario: Optional[Scenario] = None) -
 
     note = (
         f"{engine} engine · {len(scenario.trains)} trains over "
-        f"{scenario.horizon_min / 60:.0f}h · "
-        + (" · ".join(notes) if notes else "baseline = naive day-shift, "
-           "optimized = traffic-aware bundling")
+        f"{scenario.horizon_min / 60:.0f}h · baseline = "
+        + ("FCFS in the same permitted windows" if scenario.windows_by_track
+           else "naive day-shift")
+        + ("".join(f" · {n}" for n in notes))
     )
     return {
         "plan_id": plan_id,

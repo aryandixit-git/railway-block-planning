@@ -31,6 +31,23 @@ const TONE_BAR: Record<BarTone, string> = {
 };
 
 /**
+ * Legend swatch fill per tone — the solid form of TONE_BAR above. Kept here so a
+ * legend chip on any page shows exactly the colour the bars use; the two pages
+ * that render this timeline previously each had their own swatch mapping and
+ * drifted apart (one of them onto colour tokens that don't exist, so its
+ * swatches rendered blank).
+ */
+export const TONE_SWATCH: Record<BarTone, string> = {
+ rail:"bg-primary",
+ green:"bg-success-optimized",
+ amber:"bg-warning-impact",
+ red:"bg-safety-critical",
+ blue:"bg-primary-fixed",
+ steel:"bg-outline-variant",
+ secondary:"bg-secondary",
+};
+
+/**
  * Berth-board occupancy timeline — the signature view. Each lane is a track;
  * bars are maintenance windows (or blocks) placed against a shared time axis.
  * Reads like a control-room graph board: what's occupied, when, and whether a
@@ -40,6 +57,7 @@ export function OccupancyTimeline({
  lanes,
  items,
  horizonMin,
+ lockMin,
  hourStep = 2,
  className,
 }: {
@@ -47,6 +65,13 @@ export function OccupancyTimeline({
  items: TimelineItem[];
  /** Total width of the axis in minutes; defaults to the latest item end. */
  horizonMin?: number;
+ /**
+  * Frozen near term, in horizon-minutes (`metrics.lock_min`). Shaded across every
+  * lane: no non-forced work may start inside it. Before the lock became a real
+  * CP-SAT constraint there was nothing to draw, so operators inferred the boundary
+  * from where the bars happened to begin.
+  */
+ lockMin?: number;
  hourStep?: number;
  className?: string;
 }) {
@@ -57,6 +82,7 @@ export function OccupancyTimeline({
  for (let h = 0; h <= hours; h += hourStep) ticks.push(h);
 
  const pct = (min: number) => `${(min / horizon) * 100}%`;
+ const lock = Math.max(0, Math.min(lockMin ?? 0, horizon));
 
  return (
   <div className={cn("w-full", className)}>
@@ -94,6 +120,13 @@ export function OccupancyTimeline({
 
       {/* Gridlines behind lanes */}
       <div className="absolute inset-x-0 bottom-0 top-6">
+       {lock > 0 ? (
+        <div
+         className="absolute bottom-0 top-0 border-r border-dashed border-outline bg-outline-variant/25"
+         style={{ left: 0, width: pct(lock) }}
+         title={`Frozen near term — no new work may start before ${fmtDuration(lock)} in`}
+        />
+       ) : null}
        {ticks.map((h) => (
         <div
          key={h}

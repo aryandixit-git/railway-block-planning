@@ -1,5 +1,7 @@
-# Build-context excludes for infra/Dockerfile.backend (local docker-compose
-# stack) — smaller context, faster and more reproducible builds.
+# Build-context excludes for the repo-root Dockerfile (single-container
+# deployment) and infra/Dockerfile.backend (local docker-compose stack) — both
+# build from the repo root, so both read this file. Smaller context = faster,
+# more reproducible builds.
 .git
 .gitignore
 .github

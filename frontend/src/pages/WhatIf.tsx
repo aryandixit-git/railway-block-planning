@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, GitBranch, Play, Timer, Zap } from"lucide-react";
 import { type ReactNode, useMemo, useState } from"react";
 import { MetricCard } from"@/components/MetricCard";
-import { OccupancyTimeline, type BarTone } from"@/components/OccupancyTimeline";
+import { OccupancyTimeline, TONE_SWATCH, type BarTone } from"@/components/OccupancyTimeline";
 import { PageHeader } from"@/components/PageHeader";
 import { Button } from"@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from"@/components/ui/card";
@@ -33,7 +33,11 @@ export function WhatIf() {
  // Shared run scope for both the baseline and the re-optimization.
  const [horizon, setHorizon] = useState<"weekly"|"monthly">("weekly");
  const [sectionId, setSectionId] = useState("");
- const LOCK_HOURS = 48;
+ // Frozen near term. Both runs on this page must use the SAME value or the
+ // comparison is between two different problems, not two answers to one — so it
+ // lives here, beside horizon and scope, rather than being hardcoded per call.
+ const [lockHours, setLockHours] = useState("48");
+ const lockFirstHours = Math.max(0, Number(lockHours) || 0);
 
  const [baseBusy, setBaseBusy] = useState(false);
  const [baseStatus, setBaseStatus] = useState("");
@@ -68,7 +72,7 @@ export function WhatIf() {
    const accepted = await api.startOptimization({
     horizon_type: horizon,
     section_ids: sectionId ? [Number(sectionId)] : null,
-    lock_first_hours: LOCK_HOURS,
+    lock_first_hours: lockFirstHours,
    });
    const result = await api.pollRun(api.getOptimization, accepted.run_id, {
     onTick: (r) => setBaseStatus(r.status),
@@ -97,7 +101,7 @@ export function WhatIf() {
    const accepted = await api.startOptimization({
     horizon_type: horizon,
     section_ids: sectionId ? [Number(sectionId)] : null,
-    lock_first_hours: LOCK_HOURS,
+    lock_first_hours: lockFirstHours,
     warm_start_from_run_id: baseRun.run_id,
     event: {
      section_id: Number(evSectionId),
@@ -157,7 +161,7 @@ export function WhatIf() {
      </div>
     </CardHeader>
     <CardContent>
-     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Field label="Horizon">
        <Select
         options={[
@@ -170,6 +174,13 @@ export function WhatIf() {
       </Field>
       <Field label="Section scope"hint="Narrow to one section for a sharper demo">
        <Select options={sectionOptions} value={sectionId} onChange={(e) => setSectionId(e.target.value)} />
+      </Field>
+      <Field label="Lock first (hours)"hint="Applies to both runs below">
+       <Input
+        value={lockHours}
+        onChange={(e) => setLockHours(e.target.value.replace(/\D/g,""))}
+        inputMode="numeric"
+       />
       </Field>
       <Field label="&nbsp;" hint="&nbsp;">
        <Button className="w-full" onClick={runBase} disabled={baseBusy}>
@@ -325,13 +336,22 @@ export function WhatIf() {
        {board ? (
         <div>
          <p className="eyebrow mb-2">Repaired schedule</p>
-         <OccupancyTimeline lanes={board.lanes} items={board.items} horizonMin={board.horizonMin} />
+         <OccupancyTimeline
+          lanes={board.lanes}
+          items={board.items}
+          horizonMin={board.horizonMin}
+          lockMin={Number((reRun!.metrics as Record<string, unknown> | null)?.lock_min ?? 0) || 0}
+         />
          <div className="mt-3 flex flex-wrap gap-3 text-xs text-steel">
           <LegendChip tone="amber"label="Emergency (forced)"/>
           <LegendChip tone="rail"label="Track (TMS)"/>
-          <LegendChip tone="blue"label="Signal (SMMS)"/>
-          <LegendChip tone="steel"label="Traction (TDMS)"/>
-          <span className="inline-flex items-center gap-1">🔒 locked window</span>
+          <LegendChip tone="green"label="Signal (SMMS)"/>
+          <LegendChip tone="secondary"label="Traction (TDMS)"/>
+          <span className="inline-flex items-center gap-1">🔒 must schedule (safety / overdue)</span>
+          <span className="inline-flex items-center gap-1.5">
+           <span className="h-2.5 w-6 rounded-sm bg-outline-variant/25 ring-1 ring-inset ring-outline"/>
+           frozen near term ({lockFirstHours}h lock)
+          </span>
          </div>
         </div>
        ) : null}
@@ -446,11 +466,9 @@ function StatusLine({ label, status }: { label: string; status: string }) {
 }
 
 function LegendChip({ tone, label }: { tone: BarTone; label: string }) {
- const bg =
-  tone ==="rail"?"bg-rail": tone ==="blue"?"bg-signal-blue": tone ==="steel"?"bg-steel":"bg-signal-amber";
  return (
   <span className="inline-flex items-center gap-1.5">
-   <span className={cn("h-2.5 w-2.5 rounded-sm", bg)} />
+   <span className={cn("h-2.5 w-2.5 rounded-sm", TONE_SWATCH[tone])} />
    {label}
   </span>
  );
