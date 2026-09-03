@@ -126,7 +126,14 @@ class EmergencyEvent(BaseModel):
     """An unplanned disturbance injected for event-triggered re-optimization
     (Master Plan §6). Modelled as an emergency possession: a forced, top-priority
     task on the affected section that the solver must schedule and reshuffle the
-    plan around. All bounds enforced here before it reaches the solver."""
+    plan around. All bounds enforced here before it reaches the solver.
+
+    Which fields reach the CP-SAT model: `section_id` picks the affected track,
+    `estimated_duration` is the interval length, and `crew` is real demand against
+    the AddCumulative crew pool (clamped to capacity — asking for more crew than
+    exists would make the model infeasible rather than contended). `asset_type`
+    and `note` are label/audit only: they are echoed into metrics["event"] for the
+    UI and the plan record, and deliberately do not influence the solve."""
     section_id: int = Field(gt=0)
     asset_type: str = Field(default="Emergency possession", min_length=1, max_length=40)
     estimated_duration: int = Field(default=120, gt=0, le=1440)   # minutes, <= 24h
@@ -135,6 +142,10 @@ class EmergencyEvent(BaseModel):
 
 
 class OptimizationRequest(BaseModel):
+    """Every field here changes the solve. `lock_first_hours` is a hard constraint
+    on non-forced work (forced safety/overdue tasks stay free so the must-schedule
+    rule can never become infeasible); `section_ids` scopes by track ownership, not
+    by the task's own section column."""
     horizon_type: HorizonType = HorizonType.weekly
     section_ids: Optional[List[int]] = None       # scope; None = whole network
     lock_first_hours: int = Field(default=48, ge=0, le=720)
