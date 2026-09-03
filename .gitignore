@@ -44,3 +44,6 @@ Readme files/
 .claude/
 .freebuff/
 
+# ---- Vercel CLI local link + pulled env (contains project/org ids) ----
+.vercel/
+

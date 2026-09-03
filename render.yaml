@@ -1,0 +1,57 @@
+# Render Blueprint — SAMANVAY backend, free plan, ONE service.
+#
+# Not two services. Render's free plan does not offer `type: worker` (free covers
+# web services, static sites, Postgres and Key Value only), so the RQ worker runs
+# inside this web service next to uvicorn — see deploy/render-start.sh.
+#
+# The earlier version of this file declared a free `type: worker` AND pointed both
+# services at sqlite:////tmp/demo.db. Two containers means two filesystems, so the
+# worker would have written every result into a database the API could not read.
+#
+# Deploy:  Render dashboard -> New -> Blueprint -> pick this repo -> Apply.
+# Then paste REDIS_URL from Upstash in the dashboard. JWT_SECRET_KEY generates
+# itself. Nothing else needs setting.
+
+services:
+  - type: web
+    name: samanvay
+    runtime: python
+    plan: free
+    region: singapore              # closest free region to India; keep Upstash near it
+    branch: main
+    buildCommand: bash deploy/render-build.sh
+    startCommand: bash deploy/render-start.sh
+    healthCheckPath: /health
+    envVars:
+      # ortools 9.11 and xgboost 2.1 wheels, same interpreter the Dockerfile uses.
+      # Without this pin Render builds on its current default Python and fails
+      # looking for wheels that were never published for that version.
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: APP_ENV
+        value: production
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      # Wall-clock cap per weekly solve; the solver multiplies it by horizon_days//7.
+      - key: SOLVER_MAX_SECONDS
+        value: "30"
+      # RQ's scheduler polls Redis every second for enqueue_in / enqueue_at jobs.
+      # Nothing in this app enqueues those, and that poll alone is ~2.6M commands a
+      # month against Upstash's 500K free budget. Set to 1 only if you add them.
+      - key: RQ_WITH_SCHEDULER
+        value: "0"
+      # Only used if the SPA calls this API cross-origin. The /api rewrite in
+      # vercel.json makes it same-origin, so normally this never comes into play —
+      # replace it anyway if you drop the rewrite.
+      - key: CORS_ORIGINS
+        value: https://samanvay.vercel.app
+      # Replaces the insecure dev fallback in backend/app/config.py.
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      # Upstash console -> your database -> Connect -> the rediss:// URL.
+      - key: REDIS_URL
+        sync: false
+    # DATABASE_URL is deliberately absent: deploy/render-*.sh default it to a SQLite
+    # file at the repo root, seeded at BUILD time so a cold start doesn't pay for
+    # seeding. Point it at Postgres here if you want writes to survive a restart —
+    # that database needs PostGIS (backend/app/models.py:74).
