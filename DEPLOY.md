@@ -1,236 +1,226 @@
-# Deploying SAMANVAY (Render + Upstash + Vercel)
+# Deploying SAMANVAY (Cloudflare Quick Tunnel)
 
-This guide deploys SAMANVAY across three free services:
-- **Render** → Backend API + background worker (Python/FastAPI)
-- **Upstash** → Redis queue (free tier: 10k commands/day)
-- **Vercel** → Frontend SPA (React)
+One Docker container runs the entire app — SPA, API, Redis, RQ worker, Nginx — and
+a Cloudflare Quick Tunnel puts it on a public HTTPS URL. No accounts, no signups,
+no billing, nothing to configure.
 
-All three are free with no credit card required (though Upstash will ask for one for verification but won't charge).
+| | |
+|---|---|
+| **Public URL** | `https://<random-words>.trycloudflare.com`, HTTPS, works from any network |
+| **Cold starts** | None — the container is already warm |
+| **Resources** | Your machine's CPU and RAM, so solves run at full speed |
+| **Database** | SQLite inside the container, reseeded on every start |
+| **Lifetime** | The URL dies when you close the launcher, and is different every run |
+| **Requirement** | Your machine stays on and connected |
 
 ---
 
 ## Prerequisites
 
-Three free accounts:
-1. **GitHub** (you already have this — your code is pushed)
-2. **Render** → https://render.com/signup
-3. **Upstash** → https://upstash.com/signup
-4. **Vercel** → https://vercel.com/signup
+- **Docker Desktop**. `START-SAMANVAY.bat` will start it for you if it isn't up yet.
+- `cloudflared` is optional. If it isn't on your `PATH`, the `cloudflare/cloudflared`
+  Docker image is used instead — nothing to install.
 
 ---
 
-## Step 1: Set up Redis (Upstash)
+## Quick start — Windows (double-click)
 
-### 1.1 Create database
-1. Go to https://upstash.com/signup and create an account
-2. Dashboard → **Create Database**
-3. Settings:
-   - **Name:** samanvay-redis
-   - **Type:** Regional
-   - **Region:** Pick one close to you (e.g., us-east-1)
-   - **Plan:** Free (10k commands/day)
-4. Click **Create**
+Double-click **`START-SAMANVAY.bat`** in the repo root. It starts Docker Desktop if
+it isn't running, builds the image, waits for the API to report healthy, opens the
+tunnel, then prints the public link, copies it to your clipboard, and opens it in
+your browser:
 
-### 1.2 Get connection URL
-1. Click on your new database
-2. Scroll to **REST API** section
-3. Copy the **UPSTASH_REDIS_REST_URL** — it looks like:
-   ```
-   redis://default:XXXXXX@us1-XXXXX.upstash.io:6379
-   ```
-4. **Save this** — you'll paste it into Render in Step 2
-
----
-
-## Step 2: Deploy Backend (Render)
-
-### 2.1 Create services from Blueprint
-1. Go to https://dashboard.render.com
-2. Click **New +** → **Blueprint**
-3. **Connect your GitHub repo** (search for `PS26027` or your repo name)
-4. Render detects `render.yaml` and shows:
-   - `samanvay-api` (Web Service)
-   - `samanvay-worker` (Background Worker)
-5. Click **Apply**
-
-Render will start building both services. This takes ~5-7 minutes.
-
-### 2.2 Add secrets (CRITICAL — do this before the build finishes)
-While the build runs:
-
-#### For `samanvay-api`:
-1. Dashboard → **samanvay-api** → **Environment**
-2. Click **Add Environment Variable** twice and add:
-
-   **Variable 1:**
-   - Key: `REDIS_URL`
-   - Value: *paste the Upstash URL from Step 1.2*
-
-   **Variable 2:**
-   - Key: `JWT_SECRET_KEY`
-   - Value: Generate a random secret. Run this locally:
-     ```bash
-     python -c "import secrets; print(secrets.token_urlsafe(48))"
-     ```
-     Copy the output and paste it here.
-
-3. Click **Save Changes**
-
-#### For `samanvay-worker`:
-1. Dashboard → **samanvay-worker** → **Environment**
-2. Add the **same two variables** (REDIS_URL and JWT_SECRET_KEY with identical values)
-3. Click **Save Changes**
-
-Both services will auto-restart with the new variables.
-
-### 2.3 Get your API URL
-1. Once `samanvay-api` shows **Live** (green dot):
-2. Click on it → copy the URL at the top (e.g., `https://samanvay-api.onrender.com`)
-3. **Test it:** Open `https://samanvay-api.onrender.com/health` in your browser
-   - Should return: `{"status":"ok","env":"production"}`
-4. **Save this URL** — you'll use it in Step 3
-
----
-
-## Step 3: Deploy Frontend (Vercel)
-
-### 3.1 Import project
-1. Go to https://vercel.com/new
-2. Click **Import Git Repository**
-3. Connect your GitHub account and select your `PS26027` repo
-4. Vercel auto-detects it as a Vite app
-
-### 3.2 Configure build
-1. **Framework Preset:** Vite
-2. **Root Directory:** Leave as `.` (Vercel will use the `vercel.json` config)
-3. **Build Command:** (auto-filled from vercel.json)
-4. **Output Directory:** `frontend/dist`
-5. Click **Environment Variables** and add:
-   - Key: `VITE_API_BASE_URL`
-   - Value: Your Render API URL from Step 2.3 (e.g., `https://samanvay-api.onrender.com`)
-     **Important:** No trailing slash, no `/api` suffix
-6. Click **Deploy**
-
-Build takes ~2-3 minutes.
-
-### 3.3 Get your frontend URL
-Once deployed:
-- Vercel shows your URL: `https://samanvay.vercel.app` (or similar)
-- **Save this** — you need to update CORS in Step 4
-
----
-
-## Step 4: Update CORS (Backend)
-
-Now that you have your Vercel URL, tell the backend to allow requests from it:
-
-### 4.1 Update render.yaml locally
-Open `render.yaml` and find the `CORS_ORIGINS` line (around line 29):
-
-```yaml
-- key: CORS_ORIGINS
-  value: https://samanvay.vercel.app,https://samanvay-git-main-akvanugrah.vercel.app,https://samanvay-akvanugrah.vercel.app
+```
+==============================================================
+  SAMANVAY - starting the app and opening a public link
+==============================================================
+[1/4] Docker is ready.
+[2/4] Building the image (the FIRST run takes several minutes)...
+[3/4] Starting the app on http://localhost:7860
+      seeding the demo database.... ok
+[4/4] Opening the Cloudflare tunnel...
+==============================================================
+  PUBLIC LINK   https://intimate-montgomery-trinity-karl.trycloudflare.com
+  LOGIN         planner1  /  Demo@12345
+==============================================================
 ```
 
-Replace with **your actual Vercel domains**:
-- Main domain: e.g., `https://samanvay-akvanugrah.vercel.app`
-- Preview domains: Vercel generates `*-git-<branch>-<user>.vercel.app` for each branch
-- List all variants separated by commas, no spaces
+Press any key in that window to shut the app and the link down — it removes both
+containers for you. Leave the window open for as long as you want the link alive.
 
-### 4.2 Push and redeploy
+The `.bat` needs nothing but Docker Desktop: `cloudflared` runs as a container, and
+the URL is scraped out of `docker logs` with the PowerShell that ships with Windows.
+
+## Quick start — bash (Linux, macOS, Git Bash)
+
 ```bash
-git add render.yaml
-git commit -m "Update CORS origins for Vercel"
-git push origin main
+bash deploy/serve.sh
 ```
 
-Render auto-detects the change and redeploys `samanvay-api` (~2 min).
+That builds the image, starts the container, waits for the API to report healthy,
+and then opens the tunnel:
+
+```
+==> building samanvay:local (first build takes several minutes)
+==> starting samanvay on port 7860
+==> waiting for the API to come up (seeding the demo database)..... ok
+{"status":"ok","env":"production"}
+==> local:  http://localhost:7860   (login planner1 / Demo@12345)
+==> opening the Cloudflare tunnel — look for the https://<name>.trycloudflare.com line
+...
+|  https://pollution-photo-memories-maps.trycloudflare.com                     |
+```
+
+Open that URL — or hand it to anyone else — and log in as `planner1` /
+`Demo@12345`.
+
+The first build takes several minutes (`ortools`, `scipy`, `pandas` and `xgboost`
+are large wheels, and the frontend is compiled in a separate stage). Later runs
+reuse Docker's layer cache.
+
+### Options
+
+| Command | Use when |
+|---|---|
+| `bash deploy/serve.sh` | Normal run: rebuild, restart, tunnel |
+| `bash deploy/serve.sh --no-build` | Nothing changed in the code — skips the build |
+| `bash deploy/serve.sh --local-only` | Demoing on this machine only, no public URL |
+
+Unlike the `.bat`, this script leaves the printed URL for you to read out of
+cloudflared's own banner and does not tear the app down for you.
+
+### Shutting down
+
+Ctrl-C ends the **tunnel** only. The container keeps running, so you can reopen a
+tunnel without a rebuild (`bash deploy/serve.sh --no-build`). To stop the app:
+
+```bash
+docker rm -f samanvay
+```
 
 ---
 
-## Step 5: Test the deployment
-
-1. Open your Vercel URL: `https://samanvay-akvanugrah.vercel.app`
-2. You should see the login page
-3. Log in with:
-   - Username: `planner1`
-   - Password: `Demo@12345`
-4. Try running an optimization (Dashboard → Optimize)
-5. Check the worker is processing jobs:
-   - Render Dashboard → `samanvay-worker` → **Logs**
-   - You should see `[start] launching RQ worker...` and job processing logs
-
----
-
-## Demo Accounts
+## Demo accounts
 
 | Username | Password | Role | Notes |
 |---|---|---|---|
 | `planner1` | `Demo@12345` | Planner | Best starting view |
 | `engineer1` | `Demo@12345` | Engineer | |
 | `controller1` | `Demo@12345` | Controller | |
-| `approver1` | `Demo@12345` | Approver | **MFA enabled** — TOTP secret `JBSWY3DPEHPK3PXP` |
-| `auditor1` | `Demo@12345` | Auditor | Audit log + verify |
+| `approver1` | `Demo@12345` | Approver | **MFA** — TOTP secret `JBSWY3DPEHPK3PXP` |
+| `auditor1` | `Demo@12345` | Auditor | Audit log + chain verify |
+
+Seeded on every container start by `data/generate_synthetic_data.py`
+(`random.seed(26027)`, so the dataset is identical every run).
 
 ---
 
-## Important Notes
+## How the container is wired
 
-### Cold starts (Render free tier)
-- The API **sleeps after 15 minutes of inactivity**
-- First request after sleep takes ~60-90 seconds to wake up
-- Subsequent requests are instant
-- **Workaround:** Use a free uptime monitor (e.g., UptimeRobot) to ping `/health` every 10 minutes
+`Dockerfile` builds the SPA in a `node:20-slim` stage, then copies it into a
+`python:3.11-slim` runtime alongside the backend. `deploy/start.sh` boots four
+processes and hands the foreground to Nginx:
 
-### Data persistence
-- **Database resets on every Render restart** (SQLite in `/tmp` is ephemeral)
-- The synthetic seeder runs on boot, so demo data is always fresh
-- For real data persistence, you'd need to:
-  - Switch to a managed Postgres database, or
-  - Use Render's persistent disk (paid feature)
+```
+redis-server            queue broker, in-memory only (--save "")
+generate_synthetic_data creates the schema and seeds it (blocking)
+app.worker              RQ worker, optimization + simulation queues
+uvicorn 127.0.0.1:8000  API, internal only
+nginx :7860             public: / -> SPA, /api/ -> uvicorn   [foreground]
+```
 
-### Security
-- **Rotate demo credentials** before any real pilot:
-  - `Demo@12345` password
-  - TOTP secret `JBSWY3DPEHPK3PXP`
-  - Set a strong `JWT_SECRET_KEY`
-- The MFA QR setup sends the TOTP secret to `api.qrserver.com` (third-party)
+`deploy/nginx.conf` strips the `/api` prefix via the trailing slash on
+`proxy_pass http://127.0.0.1:8000/`, matching the Vite dev proxy's
+`rewrite: (p) => p.replace(/^\/api/, "")`. That's why the SPA needs no
+`VITE_API_BASE_URL` — its default of `/api` is already correct.
 
-### Costs
-- **Render free tier:** 750 hours/month (enough for 1 service running 24/7, or 2 services at 50% uptime)
-- **Upstash free tier:** 10k Redis commands/day (plenty for demos)
-- **Vercel free tier:** 100 GB bandwidth/month
-- **Total: $0/month** for light demo use
+Everything runs as UID 1000, so Nginx's pid/log/temp paths and the SQLite file all
+live in `/tmp`. **Don't move the database back under `/home/user/app`** — `WORKDIR`
+creates that directory as root, the runtime user can't create a new file in it, and
+SQLite fails with `unable to open database file`.
 
-If you exceed limits:
-- Render: services pause until next month
-- Upstash: commands throttled
-- Vercel: builds pause (site stays up)
+---
+
+## Security notes
+
+A Quick Tunnel URL is **public and unauthenticated at the edge** — anyone with the
+link reaches the login page. That's fine for a demo with seeded data, but:
+
+- Don't leave a tunnel open longer than the demo. The URL is unguessable but not
+  private, and Cloudflare terminates TLS.
+- Rotate `Demo@12345` and the TOTP secret `JBSWY3DPEHPK3PXP` before any real pilot;
+  both are public in this repo.
+- `JWT_SECRET_KEY` falls back to the insecure development default
+  (`backend/app/config.py`). For anything beyond a demo, pass a real one:
+  ```bash
+  docker run -d --name samanvay -p 7860:7860 -e JWT_SECRET_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" samanvay:local
+  ```
+- The in-app MFA QR setup builds its image via the third-party `api.qrserver.com`,
+  so the provisioning URI (containing the TOTP secret) leaves your machine.
+- The SPA keeps its 15-minute access token in `sessionStorage`
+  (`frontend/src/lib/api.ts`) — a deliberate demo tradeoff; production wants an
+  httpOnly refresh cookie.
 
 ---
 
 ## Troubleshooting
 
-### "Network Error" or "Failed to fetch" in frontend
-- Check CORS: did you update `render.yaml` with your Vercel domain?
-- Check API is awake: open `https://your-api.onrender.com/health`
-- Check browser console for CORS errors
+**`error during connect: ... dockerDesktopLinuxEngine: The system cannot find the
+file specified`** — Docker Desktop isn't running. Start it and wait for the whale
+icon to settle.
 
-### Jobs stuck in "queued" state
-- Worker might be asleep or crashed
-- Render Dashboard → `samanvay-worker` → check **Logs** and **Events**
-- Restart worker: Dashboard → **Manual Deploy** → **Clear build cache & deploy**
+**`Bind for 0.0.0.0:7860 failed: port is already allocated`** — an old container is
+still up: `docker rm -f samanvay`.
 
-### "unable to open database file"
-- SQLite path is `/tmp/demo.db` (ephemeral but writable)
-- This is expected on Render free tier
-- DB is reseeded on every boot
+**Tunnel prints `ERR Unable to reach the origin service ... dial tcp [::1]:7860`** —
+nothing is listening on that port. Check the container is actually up
+(`docker ps`); if it exited, `docker logs samanvay` has the reason.
+
+**`unable to open database file` in `docker logs samanvay`** — `DATABASE_URL` was
+pointed somewhere the non-root user can't write. It must stay under `/tmp`.
+
+**Login works but every panel says "Not authenticated"** — the access token expires
+after 15 minutes and the app returns to the login screen on the next 401. Log in again.
+
+**Optimization jobs stay `queued`** — the RQ worker died inside the container.
+`docker logs samanvay` and look for output after `[start] launching RQ worker...`.
+
+**The browser says `DNS_PROBE_POSSIBLE` / "DNS address could not be found" for a
+`trycloudflare.com` link** — the hostname was loaded before Cloudflare's DNS started
+answering for it, and the browser cached the failure. Reload the tab; if it sticks,
+clear the browser's host cache (`brave://net-internals/#dns` →
+*Clear host cache*, same path on Chrome/Edge). `START-SAMANVAY.bat` polls the link
+until it answers before opening your browser, so it should not hit this.
+
+**A previously working `trycloudflare.com` link is suddenly `NXDOMAIN`** — that
+hostname belonged to a tunnel that has since exited. Quick Tunnel names are assigned
+per process: restart the launcher and you get a new one. `docker logs
+samanvay-tunnel` shows the hostname the *running* tunnel owns.
+
+**You closed the `.bat` window with the X instead of a keypress** — the containers
+are detached, so the app and the link are still up. Stop them with:
+
+```bash
+docker rm -f samanvay-tunnel samanvay
+```
+
+**`START-SAMANVAY.bat` says `No tunnel URL appeared`** — the tunnel container
+started but never reported a hostname within 90 s. It prints the tunnel log right
+below that line; a network/proxy block on `trycloudflare.com` is the usual cause.
+The app itself is fine on `http://localhost:7860`.
 
 ---
 
-## Next Steps
+## Local development (no container)
 
-Once deployed:
-1. Share your Vercel URL with your team/judges
-2. Monitor usage in each dashboard (Render/Upstash/Vercel)
-3. For production: switch to Postgres, add persistent disk, upgrade tiers
+Unchanged and unaffected by any of the above:
+
+```bash
+docker compose --env-file ../.env up --build
+```
+
+from `infra/` brings up Postgres + PostGIS, Redis, the API on `:8000` and the
+worker; then `npm run dev --prefix frontend` serves the SPA on `:5173` with its own
+`/api` proxy.
+
+
