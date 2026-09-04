@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useState } from"react";
 import { MetricCard } from"@/components/MetricCard";
 import { OccupancyTimeline, TONE_SWATCH, type BarTone } from"@/components/OccupancyTimeline";
 import { PageHeader } from"@/components/PageHeader";
+import { RoleNotice } from"@/components/RoleNotice";
 import { Button } from"@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from"@/components/ui/card";
 import { Field, Input } from"@/components/ui/input";
@@ -11,6 +12,7 @@ import { Spinner } from"@/components/ui/spinner";
 import { useToast } from"@/components/ui/toast";
 import * as api from"@/lib/api";
 import { ApiError } from"@/lib/api";
+import { useAuth } from"@/lib/auth";
 import { useAsync } from"@/lib/hooks";
 import { buildPlanBoard, planTasksFromMetrics } from"@/lib/plan";
 import type { OptimizationResult, PlanTask } from"@/lib/types";
@@ -28,7 +30,11 @@ import { cn, fmtDuration } from"@/lib/utils";
 */
 export function WhatIf() {
  const { toast } = useToast();
+ const { hasRole } = useAuth();
  const sections = useAsync(() => api.getSections(), []);
+ // Both runs on this page hit POST /optimization/run, which is
+ // require_role(planner, controller) — an approver reviews plans, not builds them.
+ const canRun = hasRole("planner","controller");
 
  // Shared run scope for both the baseline and the re-optimization.
  const [horizon, setHorizon] = useState<"weekly"|"monthly">("weekly");
@@ -149,6 +155,8 @@ export function WhatIf() {
     description="Establish a block plan, then inject an unplanned emergency possession and re-optimize warm-started from that plan. The CP-SAT solver repairs the schedule around the forced emergency in seconds — this shows the speed and exactly which tasks moved."
    />
 
+   <RoleNotice allowed={["planner","controller"]} action="running or re-optimizing a plan"/>
+
    {/* Step 1 — baseline */}
    <Card className="mb-6">
     <CardHeader>
@@ -183,7 +191,7 @@ export function WhatIf() {
        />
       </Field>
       <Field label="&nbsp;" hint="&nbsp;">
-       <Button className="w-full" onClick={runBase} disabled={baseBusy}>
+       <Button className="w-full" onClick={runBase} disabled={baseBusy || !canRun} title={canRun ? undefined :"Planner or controller role required"}>
         {baseBusy ? <Spinner className="h-4 w-4"/> : <Play className="h-4 w-4"/>}
         {baseBusy ?"Running…":"Run base plan"}
        </Button>
@@ -250,7 +258,8 @@ export function WhatIf() {
         className="w-full"
         variant="danger"
         onClick={runReopt}
-        disabled={reBusy || !baseRun || !evSectionId}
+        disabled={reBusy || !baseRun || !evSectionId || !canRun}
+        title={canRun ? undefined :"Planner or controller role required"}
        >
         {reBusy ? <Spinner className="h-4 w-4"/> : <Zap className="h-4 w-4"/>}
         {reBusy ?"Re-optimizing…":"Re-optimize (warm start)"}

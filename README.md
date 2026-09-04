@@ -98,6 +98,7 @@ cd backend && pytest        # DB-free: scoring order, breakdown math, audit hash
 ## Security notes (Master Plan §11 — already wired)
 
 - RBAC per endpoint via JWT role claims; short-lived (15 min) access tokens.
+- **Separation of duties:** `planner`/`controller` produce plans (`POST /maintenance`, `/optimization/run`, `/simulation/run`); `approver` only decides (`POST /recommendations/{id}/approve`) and is refused on those write paths, so nobody approves a plan they built.
 - Step-up **MFA (TOTP) required to approve** a plan; stale-plan approval blocked via `output_hash` check.
 - Append-only, **hash-chained audit log**; `GET /audit/verify` recomputes the chain.
 - Rate limiting on `/optimization/run` and `/simulation/run`; strict Pydantic bounds on all inputs.

@@ -5,6 +5,11 @@ POST /optimization/run   -> enqueues an RQ job, returns run_id immediately.
 GET  /optimization/{id}  -> polls status/result.
 Rate-limited so a burst of heavy solves can't exhaust the workers (DoS guard).
 The solve itself runs in the worker via app.jobs.run_optimization_job.
+
+RBAC — separation of duties: planners and controllers PRODUCE plans, the approver
+JUDGES them. So the approver is deliberately absent from POST /run and present on
+GET /{id}: it must be able to read the plan it signs off on, but a role that can
+generate the plan it then approves is its own counter-signature.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -27,7 +32,7 @@ def start_optimization(
     request: Request,
     body: OptimizationRequest,
     db: Session = Depends(get_db),
-    user=Depends(require_role(UserRole.planner, UserRole.controller, UserRole.approver)),
+    user=Depends(require_role(UserRole.planner, UserRole.controller)),
 ):
     run = OptimizationRun(status="queued", horizon_type=body.horizon_type)
     db.add(run)

@@ -60,6 +60,13 @@ COPY --chown=user:user deploy/nginx.conf ./nginx.conf
 COPY --chown=user:user deploy/start.sh ./start.sh
 RUN chmod +x ./start.sh
 
+# Mount point for a persistent database (deploy/oracle/docker-compose.yml sets
+# DATABASE_URL=sqlite:////data/demo.db against a named volume). Created and
+# chowned here because Docker copies an image directory's ownership into a fresh
+# volume: without this the volume arrives root-owned and SQLite fails with
+# "unable to open database file". Left unused by the default /tmp path.
+RUN mkdir -p /data && chown user:user /data
+
 USER user
 EXPOSE 7860
 CMD ["./start.sh"]

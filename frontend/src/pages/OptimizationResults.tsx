@@ -19,6 +19,7 @@ import {
  type TimelineLane,
 } from"@/components/OccupancyTimeline";
 import { PageHeader } from"@/components/PageHeader";
+import { RoleNotice } from"@/components/RoleNotice";
 import { Button } from"@/components/ui/button";
 import { Card, CardContent } from"@/components/ui/card";
 import { Field } from"@/components/ui/input";
@@ -28,6 +29,7 @@ import { Spinner } from"@/components/ui/spinner";
 import { useToast } from"@/components/ui/toast";
 import * as api from"@/lib/api";
 import { ApiError } from"@/lib/api";
+import { useAuth } from"@/lib/auth";
 import { useAsync } from"@/lib/hooks";
 import { SOURCE_TONE } from"@/lib/plan";
 import type { OptimizationResult, PlanTask, SimulationComparison, SourceSystem } from"@/lib/types";
@@ -35,7 +37,11 @@ import { cn, fmtDuration, num, shortHash, titleCase } from"@/lib/utils";
 
 export function OptimizationResults() {
  const { toast } = useToast();
+ const { hasRole } = useAuth();
  const sections = useAsync(() => api.getSections(), []);
+ // Mirrors require_role(planner, controller) on POST /optimization/run and
+ // POST /simulation/run. The approver reviews plans, it doesn't produce them.
+ const canRun = hasRole("planner","controller");
 
  const [horizon, setHorizon] = useState<"weekly"|"monthly">("weekly");
  const [sectionId, setSectionId] = useState("");
@@ -126,6 +132,8 @@ export function OptimizationResults() {
     description="Run the Google OR-Tools CP-SAT constraint solver over the maintenance backlog to generate mathematically optimal schedules."
    />
 
+   <RoleNotice allowed={["planner","controller"]} action="running the solver or a simulation"/>
+
    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
     
     {/* Explainability Panel */}
@@ -187,7 +195,7 @@ export function OptimizationResults() {
       </div>
       
       <div className="mt-auto">
-       <Button className="w-full bg-primary hover:bg-primary-fixed text-on-primary hover:text-on-primary-fixed shadow-glow font-bold"onClick={runOptimization} disabled={optBusy}>
+       <Button className="w-full bg-primary hover:bg-primary-fixed text-on-primary hover:text-on-primary-fixed shadow-glow font-bold"onClick={runOptimization} disabled={optBusy || !canRun} title={canRun ? undefined :"Planner or controller role required"}>
         {optBusy ? <Spinner className="h-4 w-4"/> : <Play className="h-4 w-4"/>}
         {optBusy ?"Engine Running…":"Execute AI Optimization"}
        </Button>
@@ -220,7 +228,7 @@ export function OptimizationResults() {
         · {titleCase(optRun.horizon_type ?? horizon)} horizon
        </p>
       </div>
-      <Button variant="secondary"size="sm"onClick={runSimulation} disabled={simBusy} className="bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300 hover:text-black dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white border">
+      <Button variant="secondary"size="sm"onClick={runSimulation} disabled={simBusy || !canRun} title={canRun ? undefined :"Planner or controller role required"} className="bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300 hover:text-black dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white border">
        {simBusy ? <Spinner className="h-4 w-4"/> : <Activity className="h-4 w-4"/>}
        {simBusy ?"Simulating Traffic…":"Run Traffic Simulation"}
       </Button>

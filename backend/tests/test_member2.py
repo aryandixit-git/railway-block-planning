@@ -209,7 +209,72 @@ def test_reschedule_window_finds_zero_conflict_slot():
     assert slot["expected_conflicts"] == 0
 
 
-# __APPEND_4__
+# --------------------------------------------------------------------------- #
+# Phase 5 regressions — occupancy vs envelope, and section-scoped slot search
+# --------------------------------------------------------------------------- #
+def test_multiday_envelope_does_not_hide_a_free_parallel_line():
+    """The window that decides whether a reroute is possible must be the block's
+    own possession, not the task's multi-day preferred_window. Route 11 is free
+    during the three-hour possession and busy two days later; feeding the envelope
+    in as the occupancy window is what used to make every double-line section look
+    congested and fall through to reschedule."""
+    occupancy = {"start": "2026-01-01T22:00:00", "end": "2026-01-02T01:00:00"}
+    envelope = {"start": "2026-01-01T22:00:00", "end": "2026-01-06T22:00:00"}
+    on_10 = [_train(1, 10, "2026-01-01T22:30:00", "2026-01-01T23:30:00")]
+    on_11 = [_train(2, 11, "2026-01-03T09:00:00", "2026-01-03T10:00:00")]
+    common = dict(block_id=8, affected=on_10, alternates={10: [11]},
+                  schedules_by_route={10: on_10, 11: on_11},
+                  preferred_window=envelope, duration_min=90,
+                  corridor_by_route={10: "double-line", 11: "double-line"},
+                  section_schedules=on_10 + on_11)
+
+    assert _recommend(window=occupancy, **common)["recommendation_type"] == "reroute"
+    assert _recommend(window=envelope, **common)["recommendation_type"] == "reschedule"
+
+
+def test_reschedule_search_ignores_traffic_off_this_section():
+    """`section_schedules` scopes the slot search to the block's own corridor.
+    Route 99 blankets the envelope but does not serve this section, so it must not
+    count against a local possession."""
+    affected = [_train(1, 20, "2026-01-01T08:30:00", "2026-01-01T09:30:00")]
+    pref = {"start": "2026-01-01T08:00:00", "end": "2026-01-01T14:00:00"}
+    elsewhere = [_train(9, 99, "2026-01-01T08:00:00", "2026-01-01T14:00:00")]
+    common = dict(block_id=4, affected=affected, alternates={},
+                  schedules_by_route={20: affected, 99: elsewhere},
+                  window=_WIN, preferred_window=pref, duration_min=60,
+                  corridor_by_route={20: "single-line", 99: "single-line"})
+
+    scoped = _recommend(**common, section_schedules=affected)
+    assert scoped["details"]["suggested_window"]["expected_conflicts"] == 0
+
+    # Unscoped (the pre-fix default) never finds a clear slot: route 99 is always
+    # running somewhere, so the "lowest count available" is never zero.
+    assert _recommend(**common)["details"]["suggested_window"]["expected_conflicts"] > 0
+
+def test_reschedule_reason_names_why_no_reroute():
+    """One string for all three causes made a double-line card claim "no free
+    alternate line" when a parallel line existed and was merely busy."""
+    pref = {"start": "2026-01-01T08:00:00", "end": "2026-01-01T14:00:00"}
+    on_20 = [_train(1, 20, "2026-01-01T08:30:00", "2026-01-01T09:30:00")]
+    on_10 = [_train(1, 10, "2026-01-01T08:30:00", "2026-01-01T09:30:00")]
+    on_11 = [_train(2, 11, "2026-01-01T08:45:00", "2026-01-01T09:15:00")]
+
+    def _reason(**over):
+        base = dict(block_id=5, window=_WIN, preferred_window=pref, duration_min=60)
+        return _recommend(**{**base, **over})["details"]["reason"]
+
+    assert "single-line section" in _reason(
+        affected=on_20, alternates={}, schedules_by_route={20: on_20},
+        corridor_by_route={20: "single-line"}, section_schedules=on_20)
+
+    assert "parallel line is occupied" in _reason(
+        affected=on_10, alternates={10: [11]}, schedules_by_route={10: on_10, 11: on_11},
+        corridor_by_route={10: "double-line", 11: "double-line"},
+        section_schedules=on_10 + on_11)
+
+    assert "no parallel route on record" in _reason(
+        affected=on_10, alternates={}, schedules_by_route={10: on_10},
+        corridor_by_route={10: "double-line"}, section_schedules=on_10)
 
 # --------------------------------------------------------------------------- #
 # Phase 6 / 8 — CP-SAT constraint safety

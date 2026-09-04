@@ -2,6 +2,10 @@
 Simulation router (Phase 7 wiring — Member 1 owns the async wiring; Member 3
 owns the SimPy model). POST enqueues a baseline-vs-optimized comparison job.
 Rate-limited like optimization.
+
+RBAC mirrors optimization.py: running a simulation is plan-production work, so it
+is planner/controller only. The approver keeps the GET so it can read the
+baseline-vs-optimized evidence attached to the plan it is judging.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -23,7 +27,7 @@ def start_simulation(
     request: Request,
     body: SimulationRequest,
     db: Session = Depends(get_db),
-    _=Depends(require_role(UserRole.planner, UserRole.controller, UserRole.approver)),
+    _=Depends(require_role(UserRole.planner, UserRole.controller)),
 ):
     if not db.get(Plan, body.plan_id):
         raise HTTPException(status_code=404, detail="Plan not found")

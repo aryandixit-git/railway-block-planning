@@ -4,6 +4,12 @@ Maintenance router (Phase 2 CRUD + Phase 3 ranked endpoint wiring).
 POST persists a computed criticality score + breakdown immediately, so the
 backlog is always ranked by an independent score (never submitted_priority).
 GET /maintenance/ranked powers the explainability table (Member 3's UI).
+
+RBAC — separation of duties, same rule as optimization.py: the roles that REVIEW
+work (approver, auditor) must not be able to originate it. Raising a request
+seeds the backlog the optimizer plans from, so it is a write reserved for the
+field and planning roles. Reads stay open to every signed-in role: everyone
+shares one operating picture, only the write is withheld.
 """
 from typing import List
 
@@ -11,10 +17,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import MaintenanceTask, TrainSchedule, Block, Track
+from app.models import MaintenanceTask, TrainSchedule, Block, Track, UserRole
 from app.schemas import MaintenanceCreate, MaintenanceOut
 from app.security.audit import log_action
-from app.security.auth import get_current_user
+from app.security.auth import get_current_user, require_role
 from app.services.criticality_scoring import score_task
 
 router = APIRouter(prefix="/maintenance", tags=["maintenance"])
@@ -74,7 +80,7 @@ def get_maintenance(task_id: int, db: Session = Depends(get_db), _=Depends(get_c
 def create_maintenance(
     payload: MaintenanceCreate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_role(UserRole.planner, UserRole.controller, UserRole.engineer)),
 ):
     task = MaintenanceTask(**payload.model_dump())
     _apply_score(db, task)
