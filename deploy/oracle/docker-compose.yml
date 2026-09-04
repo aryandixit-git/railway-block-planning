@@ -1,0 +1,87 @@
+# ==========================================================================
+# SAMANVAY on an Oracle Cloud Always Free Arm instance (Ubuntu, aarch64).
+#
+# Two containers:
+#   app     the single SAMANVAY image — SPA, API, RQ worker, Redis and Nginx.
+#           No published port: the compose network is the only way in.
+#   caddy   the only thing facing the internet. Ports 80/443, automatic
+#           Let's Encrypt certificates, reverse proxy to app:7860.
+#
+# The database lives on the `samanvay-data` volume, so approvals, audit rows
+# and solved plans survive a restart and a reboot. That is the whole reason to
+# be on a VPS: under Option 2 the database sits in the container's /tmp and
+# every start rebuilds the demo dataset from scratch.
+#
+#   cp deploy/oracle/.env.example deploy/oracle/.env    # then edit it
+#   docker compose -f deploy/oracle/docker-compose.yml up -d --build
+#
+# Compose resolves the relative paths below against THIS file's directory and
+# auto-loads deploy/oracle/.env, so it does not matter where you run it from.
+# ==========================================================================
+name: samanvay
+
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: samanvay:local
+    container_name: samanvay-app
+    restart: unless-stopped
+    environment:
+      # Four slashes: sqlite:/// + the absolute path /data/demo.db. /data is a
+      # named volume, and the image creates that directory owned by UID 1000 so
+      # the non-root runtime user can write the file.
+      DATABASE_URL: sqlite:////data/demo.db
+      # No default on purpose. Compose refuses to start the stack without a
+      # real secret rather than letting backend/app/config.py fall back to
+      # "dev-only-insecure-change-me", which would make every JWT forgeable.
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in deploy/oracle/.env}
+      APP_ENV: production
+      SOLVER_MAX_SECONDS: ${SOLVER_MAX_SECONDS:-30}
+      # Never exercised while the SPA and /api share one hostname — the browser
+      # makes no cross-origin request. Wrong the moment they do not.
+      CORS_ORIGINS: ${SAMANVAY_PUBLIC_URL:-http://localhost}
+      # RQ's scheduler polls Redis once a second for enqueue_in/enqueue_at jobs
+      # and nothing here enqueues one. Free on a local Redis, pointless either
+      # way. See backend/app/worker.py.
+      RQ_WITH_SCHEDULER: "0"
+    volumes:
+      - samanvay-data:/data
+    expose:
+      - "7860"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7860/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # The first boot seeds the dataset, which takes about a minute on two
+      # OCPUs. Without the grace period the container looks unhealthy while it
+      # is doing exactly what it should.
+      start_period: 240s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: samanvay-caddy
+    restart: unless-stopped
+    depends_on:
+      # Deliberately not `condition: service_healthy` — Caddy should be up and
+      # answering ACME's HTTP-01 challenge while the app is still seeding.
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SAMANVAY_SITE_ADDRESS: ${SAMANVAY_SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Issued certificates and the ACME account key. This volume MUST persist:
+      # recreating it re-issues every certificate from scratch, and Let's
+      # Encrypt rate-limits that per hostname.
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  samanvay-data:
+  caddy-data:
+  caddy-config:

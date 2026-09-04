@@ -51,7 +51,11 @@ npm run preview        # serve the production build
 
 **Sign in** with a seeded account from Member 1's fixtures. Approvals require the
 `approver` role *and* MFA (step-up TOTP); other roles can review and verify but not
-record decisions.
+record decisions. The split runs the other way too — separation of duties keeps
+`approver` off the write paths a planner owns (`POST /maintenance`,
+`POST /optimization/run`, `POST /simulation/run`), so it can read every plan but not
+produce the one it signs. `RoleNotice` renders that limit next to each disabled
+control, mirroring the backend's `require_role(...)` list.
 
 ---
 

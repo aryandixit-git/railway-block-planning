@@ -3,6 +3,7 @@ import { AlertTriangle, ClipboardList, Clock, Plus, RefreshCw, ShieldAlert, Bot 
 import { useMemo, useState } from"react";
 import { MetricCard } from"@/components/MetricCard";
 import { PageHeader } from"@/components/PageHeader";
+import { RoleNotice } from"@/components/RoleNotice";
 import { ScoreBreakdown } from"@/components/ScoreBreakdown";
 import { StatusBadge } from"@/components/StatusBadge";
 import { Badge } from"@/components/ui/badge";
@@ -22,6 +23,7 @@ import { Table, TBody, TD, TH, THead, TR } from"@/components/ui/table";
 import { useToast } from"@/components/ui/toast";
 import * as api from"@/lib/api";
 import { ApiError } from"@/lib/api";
+import { useAuth } from"@/lib/auth";
 import { useAsync } from"@/lib/hooks";
 import type { MaintenanceCreate, MaintenanceTask, SourceSystem } from"@/lib/types";
 import { cn, fmtDuration, isSafetyFlagged, titleCase } from"@/lib/utils";
@@ -37,6 +39,10 @@ export function MaintenancePlanner() {
  const sections = useAsync(() => api.getSections(), []);
  const [selected, setSelected] = useState<MaintenanceTask | null>(null);
  const [createOpen, setCreateOpen] = useState(false);
+ // Mirrors require_role(engineer, planner, controller) on POST /maintenance. The
+ // approver and the auditor review the backlog; they don't file work into it.
+ const { hasRole } = useAuth();
+ const canCreate = hasRole("engineer","planner","controller");
 
  const tasks = ranked.data ?? [];
  const maxScore = useMemo(
@@ -69,12 +75,14 @@ export function MaintenancePlanner() {
       <Button variant="outline"size="sm"onClick={ranked.reload} disabled={ranked.loading} className="border-primary/30 text-primary hover:bg-primary/10 hover:text-primary">
        <RefreshCw className={cn("h-4 w-4", ranked.loading &&"animate-spin")} /> Refresh
       </Button>
-      <Button size="sm"onClick={() => setCreateOpen(true)} className="bg-primary text-on-primary font-bold shadow-glow hover:bg-primary-fixed hover:text-on-primary-fixed">
+      <Button size="sm"onClick={() => setCreateOpen(true)} disabled={!canCreate} title={canCreate ? undefined :"Engineer, planner or controller role required"} className="bg-primary text-on-primary font-bold shadow-glow hover:bg-primary-fixed hover:text-on-primary-fixed">
        <Plus className="h-4 w-4"/> New request
       </Button>
      </>
     }
    />
+
+   <RoleNotice allowed={["engineer","planner","controller"]} action="raising a new request"/>
 
    <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
     <MetricCard label="Open requests"value={stats.total} icon={ClipboardList} />

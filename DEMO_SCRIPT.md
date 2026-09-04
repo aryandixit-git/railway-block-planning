@@ -119,16 +119,20 @@ python -m simulation.corridor_sim        # prints the full comparison JSON
 
 ## 5 · Approvals & Audit — governance (2 min) · `/approvals`
 
-Log out, sign back in as the **approver** (or switch accounts).
+Log out, sign back in as the **approver** (or switch accounts). Point out what is now
+greyed out: the approver's optimizer and "New request" buttons are disabled, with a
+banner saying why. *"Separation of duties — the role that signs a plan off can't be the
+role that built it. The API enforces it too, not just the UI."*
 
 1. **Load the run** by id. Show the run's **output hash** on screen.
 2. Press **Approve** → the **MFA dialog** appears. "Only the approve action — the one
    that commits a plan — is MFA-gated." Enter the TOTP code.
 3. On success: the decision is **signed, hash-bound, and appended to the audit log.**
-4. **The integrity demo (do this one — it lands well):** open the run in a second
-   context or re-run the optimizer so the plan changes, then try to approve the
-   stale one. The backend returns **409** and the UI **forces a reload** — *"you can
-   never approve a plan you didn't actually see."*
+4. **The integrity demo (do this one — it lands well):** in a second browser context
+   signed in as the **planner** (the approver can no longer run the solver), re-run the
+   optimizer so the plan changes, then come back and try to approve the stale one. The
+   backend returns **409** and the UI **forces a reload** — *"you can never approve a
+   plan you didn't actually see."*
 5. **Audit log** panel → **Verify**. It calls the live `GET /audit/verify` and
    confirms the **SHA-256 hash chain is intact**. "Every action is tamper-evident —
    change one row and verification fails."

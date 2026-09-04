@@ -4,7 +4,7 @@ field (Master Plan §11 "API": reject bad input before it reaches the solver/DB)
 These are the API contract Members 2 & 3 build against — keep shapes stable.
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,6 +54,18 @@ class MaintenanceCreate(BaseModel):
     dependencies: Optional[List[int]] = None
     safety_constraints: Optional[Dict[str, Any]] = None
     compatibility_group: Optional[str] = Field(default=None, max_length=60)
+
+
+class MaintenanceStatusUpdate(BaseModel):
+    """Field-execution progress reported by whoever is doing the work.
+
+    A closed vocabulary, not free text: the solver and the traffic engine branch
+    on these values, so an arbitrary string would silently opt a task out of
+    (or back into) planning. The legal moves between them live in
+    routers/maintenance.py.
+    """
+    status: Literal["pending", "working", "completed"]
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class MaintenanceOut(BaseModel):

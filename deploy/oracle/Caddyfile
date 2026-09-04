@@ -1,0 +1,41 @@
+# Public edge for SAMANVAY on an Oracle Cloud Always Free instance.
+# Used by deploy/oracle/docker-compose.yml; nothing else reads this file.
+#
+# SAMANVAY_SITE_ADDRESS is the only knob, and it decides the mode:
+#
+#   samanvay.example.org   automatic HTTPS. Caddy fetches a Let's Encrypt
+#                          certificate over HTTP-01 on first request and renews
+#                          it forever, and redirects http:// to https:// for
+#                          that hostname. Needs an A record pointing at this
+#                          instance and tcp/80 reachable from the internet.
+#
+#   :80                    plain HTTP on the instance's raw public IP. This is
+#                          the only thing possible before a DNS name exists —
+#                          use it to prove the stack works, then set a hostname.
+#                          Logins travel in clear text over :80.
+{$SAMANVAY_SITE_ADDRESS} {
+	encode zstd gzip
+
+	# `app` publishes no port, so this hop over the compose network is the only
+	# route in. Everything behind it — the SPA, /api and /api/health — is served
+	# by the app image's own Nginx (deploy/nginx.conf), which strips the /api
+	# prefix before handing the request to uvicorn.
+	#
+	# Caddy appends the real client address to X-Forwarded-For and sets
+	# X-Forwarded-Proto; that inner Nginx passes both through unchanged, so the
+	# API sees the browser's address and scheme rather than a container IP.
+	reverse_proxy app:7860 {
+		# A solve is queued, not awaited, so no request is genuinely long —
+		# but the seeding first boot can leave the upstream refusing
+		# connections for a minute, and the default here is generous enough
+		# to ride out a slow one without a spurious 502.
+		transport http {
+			dial_timeout 10s
+		}
+	}
+
+	log {
+		output stderr
+		format console
+	}
+}

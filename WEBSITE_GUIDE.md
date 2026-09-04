@@ -40,18 +40,24 @@ actually use. Everyone can *look* at almost everything (it is a shared operating
 picture), but only certain roles can *change* things. This is called RBAC
 (role-based access control).
 
+Writing is split deliberately: the roles that **build** a plan cannot approve it, and the
+approver cannot build one. That is **separation of duties** — the reason an approval is
+worth anything is that it comes from someone who did not produce the thing being approved.
+
 | Role | Who they are | What they can do |
 |------|--------------|------------------|
 | **Engineer** | Field/maintenance engineer | Raise new maintenance requests; view everything. |
 | **Planner** | Maintenance planner | Raise requests; **run the optimizer**; run simulations; view everything. |
-| **Controller** | Traffic/section controller | Run the optimizer; run simulations; view traffic advice; view everything. |
-| **Approver** | Senior authorizing officer | Everything a planner can do, **plus the only person who can Approve / Reject / send back a plan** — and only after passing an extra security check (MFA). |
+| **Controller** | Traffic/section controller | Raise requests; run the optimizer; run simulations; view traffic advice; view everything. |
+| **Approver** | Senior authorizing officer | **Approvals only** — the one role that can Approve / Reject / send back a plan, and only after passing an extra security check (MFA). Reads plans and the audit trail, but **cannot** raise requests or run the optimizer. |
 | **Auditor** | Compliance / safety auditor | Read-only. Views plans and the full audit trail, and verifies it has not been tampered with. |
 
 **Demo logins** (fictional, for testing only — not real credentials):
 `planner1`, `engineer1`, `controller1`, `approver1`, `auditor1` — all with password
 `Demo@12345`. The `approver1` account also has an MFA authenticator code, because
-approving a plan needs that second step.
+approving a plan needs that second step. Sign in as `planner1` to build a plan, then
+switch to `approver1` to sign it off — on `approver1` the optimizer and "New request"
+buttons are disabled on purpose, and the API refuses those calls too.
 
 ---
 
@@ -108,12 +114,14 @@ A **Refresh** button re-asks the backend for the latest advice.
 ### Page 4 — Optimization Results (`/optimization`)
 This is the "let the computer build the best schedule" page.
 
-- A planner/controller/approver starts an optimization **run**. The heavy math (an
+- A planner or controller starts an optimization **run**. The heavy math (an
   OR-Tools CP-SAT solver) runs in the background so the website never freezes.
 - When it finishes, the page shows the resulting schedule and **before-vs-after
   numbers**: the baseline (do-nothing) metrics next to the optimized metrics, so you
   can see how much better the plan is. Every number on screen comes straight from the
   backend result — nothing is faked.
+- Approvers and auditors can read every run on this page, but the run buttons are
+  disabled for them — building a plan is not their job.
 
 ### Page 5 — Approvals (`/approvals`)
 This is where a plan becomes official — and where it is audited.
@@ -161,8 +169,10 @@ Think of it as an assembly line. Work flows left to right:
 6. **Simulate** — The plan is run through a simulation to compare the optimized outcome
    against the do-nothing baseline, so the improvement is measurable, not just claimed.
 
-7. **Approve** — A senior approver reviews the plan, passes the MFA check, and approves,
-   rejects, or sends it back. The approval is bound to the exact plan they saw.
+7. **Approve** — A senior approver — someone other than the planner who built it, and a
+   role deliberately barred from running the optimizer — reviews the plan, passes the MFA
+   check, and approves, rejects, or sends it back. The approval is bound to the exact plan
+   they saw.
 
 8. **Audit** — Every step — create, run, approve, reject, modify — is written to an
    **append-only, hash-chained audit log**. Each entry is linked to the one before it by
@@ -176,6 +186,9 @@ Think of it as an assembly line. Work flows left to right:
 - **The score is computed by the system, not the submitter** → nobody games the queue.
 - **Only approvers can approve, and only with MFA** → a single stolen password is not
   enough to authorize maintenance.
+- **The approver cannot build the plan it approves** → separation of duties. The role that
+  signs off cannot raise requests or run the optimizer, so no one countersigns their own
+  work. Enforced at the API, not just hidden in the UI.
 - **Approval is tied to a plan fingerprint** → you cannot review one plan and have a
   swapped-in different plan get approved.
 - **The audit log is hash-chained and append-only** → the record of decisions is
@@ -199,6 +212,8 @@ Think of it as an assembly line. Work flows left to right:
 - **MFA** — multi-factor authentication; the extra one-time code an approver must enter.
 - **Audit log / hash chain** — the tamper-evident history of every action taken.
 - **RBAC** — role-based access control; what each role is allowed to do.
+- **Separation of duties** — the rule that whoever builds a plan cannot be the one who
+  approves it; here, the approver is barred from raising requests and running the optimizer.
 - **TMS / SMMS / TDMS** — the three source systems for track, signal, and traction
   maintenance requests.
 

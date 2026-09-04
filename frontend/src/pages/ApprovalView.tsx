@@ -17,6 +17,7 @@ import { MetricCard } from"@/components/MetricCard";
 import { MfaDialog } from"@/components/MfaDialog";
 import { OccupancyTimeline, TONE_SWATCH, type BarTone, type TimelineItem, type TimelineLane } from"@/components/OccupancyTimeline";
 import { PageHeader } from"@/components/PageHeader";
+import { RoleNotice } from"@/components/RoleNotice";
 import { StatusBadge } from"@/components/StatusBadge";
 import { Button } from"@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from"@/components/ui/card";
@@ -34,7 +35,7 @@ import type { AuditEntry, Decision, OptimizationResult, PlanTask, SourceSystem }
 import { cn, fmtDateTime, fmtDuration, fmtTime, num, shortHash, titleCase } from"@/lib/utils";
 
 export function ApprovalView() {
- const { user, hasRole } = useAuth();
+ const { hasRole } = useAuth();
  const { toast } = useToast();
  const canApprove = hasRole("approver");
 
@@ -167,13 +168,7 @@ export function ApprovalView() {
    />
 
    {!canApprove ? (
-    <div className="mb-5 flex items-start gap-2 rounded-xl border border-signal-amber/30 bg-warning-impact/10 px-4 py-2.5 text-sm text-[#7A5200]">
-     <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-warning-impact"/>
-     <span>
-      You're signed in as <strong>{titleCase(user?.role ??"")}</strong>. You can review plans
-      and verify the audit log, but recording a decision requires the <strong>approver</strong> role.
-     </span>
-    </div>
+    <RoleNotice allowed={["approver"]} action="recording a decision"/>
    ) : null}
 
    <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">

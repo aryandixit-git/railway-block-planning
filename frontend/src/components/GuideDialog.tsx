@@ -116,15 +116,15 @@ const STAGES: Stage[] = [
   icon: ShieldCheck,
   where:"Approval Workflow",
   tone:"green",
-  what:"An approver signs off with an MFA code, bound to the plan's hash so a stale plan can't slip through. Every action lands in a hash-chained log.",
+  what:"A second pair of eyes signs off: the approver — who cannot run the optimizer — enters an MFA code bound to the plan's hash, so a stale plan can't slip through. Every action lands in a hash-chained log.",
  },
 ];
 
 const ROLES: { role: string; can: string }[] = [
- { role:"Engineer", can:"Raise maintenance requests; view everything."},
+ { role:"Engineer", can:"Raise maintenance requests; read every page."},
  { role:"Planner", can:"Raise requests, run the optimizer and simulations."},
- { role:"Controller", can:"Run the optimizer and simulations; act on traffic advice."},
- { role:"Approver", can:"Everything a planner can, plus the only role that can approve, reject or send a plan back — and only with MFA."},
+ { role:"Controller", can:"Raise requests, run the optimizer and simulations; act on traffic advice."},
+ { role:"Approver", can:"Approvals only — the one role that can approve, reject or send a plan back, and only with MFA. It reads plans and the audit log but cannot raise requests or run the optimizer: separation of duties means nobody approves their own plan."},
  { role:"Auditor", can:"Read-only. Reads plans and verifies the audit chain."},
 ];
 
@@ -207,8 +207,9 @@ export function GuideDialog() {
      <div className="mt-6">
       <p className="eyebrow mb-2">What your role lets you do</p>
       <p className="mb-3 text-[13px] text-on-surface-variant">
-       Everyone can read almost everything — it's a shared operating picture. Only certain
-       roles can change things, and a page you lack rights for says so instead of hiding.
+       Everyone can read almost everything — it's a shared operating picture. Writing is split
+       on purpose: the roles that build a plan cannot approve it, and the approver cannot build
+       one. A control you lack rights for is disabled and says why, instead of hiding.
       </p>
       <div className="divide-y divide-outline-variant overflow-hidden rounded-xl border border-outline-variant bg-surface">
        {ROLES.map((r) => (
@@ -226,10 +227,12 @@ export function GuideDialog() {
        <span className="tabular text-on-surface">
         planner1, engineer1, controller1, approver1, auditor1
        </span>{" "}
-       — all with the seeded demo password. Use{" "}
-       <span className="tabular text-on-surface">approver1</span> to reach the
-       approve/reject actions; it needs a fresh code from its authenticator. Fictional
-       accounts on synthetic data, not real credentials.
+       — all with the seeded demo password. Sign in as{" "}
+       <span className="tabular text-on-surface">planner1</span> to raise requests and run the
+       optimizer, then switch to <span className="tabular text-on-surface">approver1</span> to
+       sign the plan off — it needs a fresh code from its authenticator, and by design its
+       optimizer and new-request buttons stay disabled. Fictional accounts on synthetic data,
+       not real credentials.
       </p>
      </div>
 

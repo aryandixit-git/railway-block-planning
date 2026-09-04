@@ -122,7 +122,19 @@ def traffic_recommendations(
             continue
 
         preferred_window = task.preferred_window if task else None
-        window = preferred_window or {"start": block.start_time, "end": block.end_time}
+        # OCCUPANCY vs ENVELOPE — the bug this endpoint used to have. The block row
+        # is when the track is actually blocked (a night possession, hours). A
+        # task's preferred_window is the wider span the work is *allowed* to land
+        # in: data/generate_synthetic_data.py writes block.start_time -> +2..5 DAYS.
+        # Letting the envelope win here meant "affected trains" became every
+        # service touching the section over several days — saturated, and identical
+        # for two different blocks — and it asked the engine whether the parallel
+        # line was train-free for five continuous days, which no mainline is. So no
+        # double-line section could ever be rerouted; every card fell through to
+        # reschedule. The envelope still bounds the reschedule search, below.
+        block_window = ({"start": block.start_time, "end": block.end_time}
+                        if block.start_time and block.end_time else None)
+        window = block_window or preferred_window or {"start": None, "end": None}
         # Normalise to naive-UTC before handing anything to the engine, whose
         # datetime comparisons can't mix the tz-aware preferred_window strings
         # with the naive schedule columns.
@@ -133,9 +145,14 @@ def traffic_recommendations(
 
         scoped = _scope_to_section(all_schedules, route_ids)
         affected = _affected_in_window(scoped, eng_window)
+        # `scoped` goes in twice on purpose: time-filtered for "who is affected
+        # now", and whole for the reschedule search, which has to score slots the
+        # block does not currently cover. Without the second the engine falls back
+        # to network-wide traffic and counts trains on unrelated corridors.
         rec = _recommend(
             block.block_id, affected, alternates, schedules_by_route, eng_window,
             eng_pref, _duration_min(task, eng_window), corridor_by_route,
+            section_schedules=scoped,
         )
 
         # corridor_type is a display hint — double-line if any route serving the

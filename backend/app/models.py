@@ -135,7 +135,15 @@ class MaintenanceTask(Base):
     dependencies = Column(JSON, nullable=True)               # [task_id, ...]
     safety_constraints = Column(JSON, nullable=True)         # {"safety_flagged": bool, "class": "..."}
     compatibility_group = Column(String(60), nullable=True)
+    # Field-execution lifecycle: pending -> working -> completed (the engineer on
+    # site drives it; see routers/maintenance.py for the legal transitions).
+    # "completed" — not "complete" — because traffic.py already treats that
+    # spelling as inactive, so finishing work also drops it from traffic advice.
     status = Column(String(30), nullable=False, default="pending")
+    # Who last moved the status and when. Stored on the row (not only in the audit
+    # log) so every other role sees the attribution inline without a log query.
+    status_changed_by = Column(String(80), nullable=True)
+    status_changed_at = Column(DateTime, nullable=True)
 
 
 # ============================ 7-8. Trains ===================================
