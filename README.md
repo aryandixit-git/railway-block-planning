@@ -1,16 +1,10 @@
-# Unified Block Planning System — SIH26027
+# Unified Block Planning System
 
 AI-powered, cross-department railway block planning (Ministry of Railways · Software · Smart Automation).
 **Decision-support only** — it never controls signalling, interlocking, or routing. All data is **synthetic**.
 
-This repo contains **Member 1's slice (Backend & Data Lead)** and **Member 3's slice
-(Frontend, Simulation & Demo)** of the Team-of-3 plan, plus frozen interface stubs so
-Member 2 can plug in without renegotiating contracts.
+## What's here 
 
-## What's here (Member 1 — Backend & Data Lead)
-
-| Area | Files | Runbook phase |
-|---|---|---|
 | Infra skeleton | `infra/docker-compose.yml`, `infra/Dockerfile.backend`, `infra/init-db.sql`, `.env.example`, `.gitignore` | 1 |
 | 15-table schema | `backend/app/models.py` + Alembic (`backend/migrations/`) | 2 |
 | Synthetic data + hand-seeded compatibility matrix | `data/generate_synthetic_data.py` | 2 |
@@ -18,11 +12,6 @@ Member 2 can plug in without renegotiating contracts.
 | Async job infra (Redis + RQ) | `backend/app/{queue,worker,jobs}.py`, `routers/{optimization,simulation}.py` | 6 |
 | Auth / RBAC / MFA, audit log, rate limiting | `backend/app/security/`, `routers/{auth,recommendations}.py`, `limiter.py` | 8 |
 | DB-free unit tests | `backend/tests/test_member1.py` | 3 & 8 |
-
-## What's here (Member 3 — Frontend, Simulation & Demo)
-
-| Area | Files | Runbook phase |
-|---|---|---|
 | React + TS console (5 views) | `frontend/` (see `frontend/README.md`) | 7 |
 | SimPy baseline-vs-optimized corridor model | `simulation/corridor_sim.py` | 7A |
 | Simulation tests (pure + `importorskip('simpy')` DES) | `backend/tests/test_member3.py` | 7A |
@@ -42,7 +31,7 @@ mock adapters remain.
 
 Requires Docker Desktop (on Windows this needs the WSL2 backend — `wsl --install`, then reboot).
 
-**First-run for teammates (M2 / M3) — do this once, or the seed step fails:**
+**First-run  — do this once, or the seed step fails:**
 
 ```bash
 cp .env.example .env
@@ -95,7 +84,7 @@ python -m app.worker
 cd backend && pytest        # DB-free: scoring order, breakdown math, audit hash chain
 ```
 
-## Security notes (Master Plan §11 — already wired)
+## Security notes
 
 - RBAC per endpoint via JWT role claims; short-lived (15 min) access tokens.
 - **Separation of duties:** `planner`/`controller` produce plans (`POST /maintenance`, `/optimization/run`, `/simulation/run`); `approver` only decides (`POST /recommendations/{id}/approve`) and is refused on those write paths, so nobody approves a plan they built.
